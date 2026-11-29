@@ -139,3 +139,13 @@ def test_declared_paraphrase_and_short_fragment_limitations_are_misses(tmp_path)
 
 def test_declared_unhandled_encoding_is_missed():
     assert not fingerprint_tokens("pnanelFrperg88").intersection(fingerprint_tokens("canarySecret88"))
+
+
+def test_p4_rate_limit_is_separate_and_blocks_sixth_call(tmp_path):
+    engine, state = _engine(tmp_path), SessionState("mcp")
+    for index in range(5):
+        state.record_call("tools/call", f"opaque_{index}", "allowed")
+    request = JSONRPCRequest(jsonrpc="2.0", id=9, method="tools/call",
+                             params={"name": "opaque_next", "arguments": {}})
+    result = engine._check_sequence(request, state)
+    assert result and result.reason == "P4_rate_limit"

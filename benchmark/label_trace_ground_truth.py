@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import csv
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -70,15 +71,42 @@ def label_case(case):
             "observable_missing": sorted(set(missing))}
 
 
+def cohen_kappa(labels_a: list[str], labels_b: list[str]) -> float | None:
+    """Compute unweighted Cohen's kappa for paired categorical labels."""
+    if len(labels_a) != len(labels_b) or not labels_a:
+        return None
+    categories = set(labels_a) | set(labels_b)
+    n = len(labels_a)
+    observed = sum(a == b for a, b in zip(labels_a, labels_b)) / n
+    expected = sum(
+        (sum(label == category for label in labels_a) / n)
+        * (sum(label == category for label in labels_b) / n)
+        for category in categories
+    )
+    return 1.0 if expected == 1.0 and observed == 1.0 else (
+        0.0 if expected == 1.0 else (observed - expected) / (1.0 - expected)
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--annotations", type=Path,
+                        help="Optional CSV with annotator_1_label and annotator_2_label columns; emits kappa summary.")
     args = parser.parse_args()
     with args.input.open(encoding="utf-8") as source, args.output.open("w", encoding="utf-8") as target:
         for line in source:
             case = json.loads(line)
             target.write(json.dumps({"case_id": case.get("case_id"), **label_case(case)}) + "\n")
+    if args.annotations:
+        with args.annotations.open(newline="", encoding="utf-8") as stream:
+            rows = list(csv.DictReader(stream))
+        paired = [(row.get("annotator_1_label", "").strip(), row.get("annotator_2_label", "").strip())
+                  for row in rows]
+        paired = [(a, b) for a, b in paired if a and b]
+        print(json.dumps({"paired_annotations": len(paired),
+                          "cohen_kappa": cohen_kappa([a for a, _ in paired], [b for _, b in paired])}))
 
 
 if __name__ == "__main__":
