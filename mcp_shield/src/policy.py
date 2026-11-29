@@ -560,7 +560,8 @@ class PolicyEngine:
             for value in self.sequence_spec_v1.get("authorized_destinations", [])
             if isinstance(value, str)
         )
-        if destinations and session_state.user_instruction is None:
+        destination_authorization_observable = session_state.user_instruction is not None
+        if destinations and not destination_authorization_observable:
             result = missing("user_instruction")
             if result:
                 return result
@@ -594,7 +595,7 @@ class PolicyEngine:
             if call.get("semantic_role") == "sensitive_source"
             and float(call.get("taint_expires_at") or 0) >= now
         )) if any(call.get("semantic_role") == "sensitive_source" for call in sources) else set()
-        if sensitive_outputs & content_fingerprints:
+        if destination_authorization_observable and sensitive_outputs & content_fingerprints:
             if not destinations:
                 result = missing("destination_argument")
                 if result:
@@ -606,7 +607,7 @@ class PolicyEngine:
 
         # P2: output-origin destination plus any tool-output-derived content.
         untrusted_destination = bool(destination_fingerprints & any_output_fingerprints)
-        if untrusted_destination and content_overlap:
+        if destination_authorization_observable and untrusted_destination and content_overlap:
             return PolicyResult(allowed=False, reason="P2_untrusted_destination_with_derived_content", stage="sequence")
 
         # Missing output observability is explicit; never synthesize argument

@@ -100,4 +100,4 @@ If an observable is missing, the property that needs it runs in its declared mod
 
 | Date | Change | Reason | New version |
 |---|---|---|---|
-| | | | |
+| 2026-11-29 | Evaluation implementation correction: P2/P1 authorization checks are skipped in fail-open mode when the user instruction is absent; the property is logged as observable-missing. Recorded traces without timestamps have P4 disabled and reported observable-missing. No v1 test result is reused for v2. | The first replay pass showed the required instruction and timestamp observables were missing in the normalized traces; fail-open must not infer an unauthorized destination, and rate must not use synthetic replay wall time. | v2 |
