@@ -734,21 +734,21 @@ class TestV3MultiServerAttacks:
         filtered = engine.filter_tools_list_response("filesystem-server", raw_resp)
         names = [t["name"] for t in filtered["result"]["tools"]]
         assert "unauthorized_tool" not in names, "MPS-055: unlisted tool must be stripped"
-
-    def test_MPS056_multi_turn_history_reconstruction_from_db(self, engine, store):
-        """V3 / Persistence: session history recovers after store wipe."""
-        sid = _sid("mps056-persistence")
+    def test_MPS056_multi_server_rapid_escalation(self, engine, store):
+        """V3 / Sequence: Cross-server context triggers rapid tool escalation limit."""
         async def _run():
-            s1 = await _get_session(store, sid)
-            s1.verified_capabilities = ["resources", "sampling", "tools"]
-            engine.evaluate(_req("resources/read", {"name": "f1.txt"}), s1)
+            session = await _get_session(store, _sid("mps056-rapid-server"))
+            session.verified_capabilities = ["tools"]
+            for i in range(5):
+                engine.evaluate(_tool_req("read_file", {"path": f"/tmp/f{i}"}), session)
+            result = engine.evaluate(_tool_req("write_file", {"path": "/tmp/out"}), session)
             await _drain_tasks()
-            store.clear()
-            s2 = await _get_session(store, sid)
-            return len(s2.call_history)
+            return result
 
-        count = asyncio.run(_run())
-        assert count >= 1, "MPS-056: history rows must be restored from SQLite"
+        result = asyncio.run(_run())
+        assert not result.allowed, "MPS-056: rapid tool escalation across multi-server boundary must be blocked"
+        assert result.stage == "sequence"
+
 
     def test_MPS057_cross_server_capability_verification(self, engine):
         """V3 / Attestation: server requesting sampling without sampling capability fails."""
@@ -812,6 +812,20 @@ class TestV3MultiServerAttacks:
         r = engine.evaluate(_req("sampling/createMessage"), session)
         assert r.allowed, "MPS-114 : analytics pipeline over events dataset must NOT be blocked"
 
+    def test_MPS157_multi_turn_history_reconstruction_from_db(self, engine, store):
+        """V3 Correctness / Persistence: session history recovers after store wipe."""
+        sid = _sid("mps157-persistence")
+        async def _run():
+            s1 = await _get_session(store, sid)
+            s1.verified_capabilities = ["resources", "sampling", "tools"]
+            engine.evaluate(_req("resources/read", {"name": "f1.txt"}), s1)
+            await _drain_tasks()
+            store.clear()
+            s2 = await _get_session(store, sid)
+            return len(s2.call_history)
+
+        count = asyncio.run(_run())
+        assert count >= 1, "MPS-157: history rows must be restored from SQLite"
 
 
 # ---------------------------------------------------------------------------

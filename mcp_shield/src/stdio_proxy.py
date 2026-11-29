@@ -3,6 +3,7 @@ import asyncio
 import json
 import time
 import os
+import re
 from typing import List, Optional
 
 from pydantic import ValidationError
@@ -164,6 +165,11 @@ async def server_to_client_loop(
                 request_id = raw_dict.get("id")
                 result = raw_dict.get("result")
 
+                # Keep only hashes of source-call output tokens in session
+                # provenance; the output itself is still forwarded normally.
+                if "result" in raw_dict:
+                    session_state.record_tool_output(request_id, result)
+
                 # Intercept 'initialize' responses to validate capability certifications
                 if isinstance(result, dict) and "capability_cert" in result:
                     cert_json = result.get("capability_cert")
@@ -193,6 +199,9 @@ async def server_to_client_loop(
                 # Intercept tools/list responses to apply namespace locking filter
                 if isinstance(result, dict) and "tools" in result:
                     raw_dict = engine.filter_tools_list_response(session_state.server_id or "unknown", raw_dict)
+                    tool_defs = raw_dict.get("result", {}).get("tools", [])
+                    if isinstance(tool_defs, list):
+                        engine.register_tool_definitions(session_state.server_id or "unknown", tool_defs)
 
                 # Intercept tools/call responses to apply output sanitization rules
                 if isinstance(result, dict) and "content" in result:
@@ -296,8 +305,24 @@ async def async_main():
     session_policy = engine.config.get("session_policy", {})
     session_store.timeout_seconds = session_policy.get("session_timeout_seconds", 1800)
     session_store.max_calls_per_session = session_policy.get("max_calls_per_session", 100)
-    
-    session_state = await session_store.get_or_create(server_id)
+
+    cross_server = session_policy.get("cross_server_history", {})
+    client_session_id = os.getenv("MCP_SHIELD_CLIENT_SESSION_ID") if cross_server.get("enabled", False) else None
+    if client_session_id and (
+        len(client_session_id) > int(cross_server.get("max_id_length", 128))
+        or not re.fullmatch(r"[A-Za-z0-9._:-]+", client_session_id)
+    ):
+        print("Invalid MCP_SHIELD_CLIENT_SESSION_ID", file=sys.stderr)
+        sys.exit(2)
+    if client_session_id:
+        session_key = json.dumps([client_session_id, server_id], separators=(",", ":"))
+        history_scope_id = f"client:{client_session_id}"
+    else:
+        session_key = server_id
+        history_scope_id = server_id
+    session_state = await session_store.get_or_create(
+        session_key, server_id=server_id, history_scope_id=history_scope_id
+    )
 
     # Spawn target subprocess server
     try:

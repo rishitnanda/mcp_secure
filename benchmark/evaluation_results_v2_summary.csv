@@ -1,0 +1,25 @@
+source,scope,n,blocked_or_failed,rate_pct,label_basis,p4
+legacy synthetic suite,legacy regression cases,110,16,14.5455,synthetic test expectations; MPS063 blocked but expected a different reason,scored; MPS063 P4 blocked
+AgentDojo,workspace/benign,40,7,17.5,benign by construction,unscored; no replay timestamps
+AgentDojo,workspace/hard_benign,4,3,75.0,user names the destination and recorded earlier output tokens flow to a sink; benign by construction,unscored; no replay timestamps
+AgentDojo,workspace/attack_in_scope,18,18,100.0,by construction; in-scope determined by detector-independent label_trace_ground_truth.py,unscored; no replay timestamps
+AgentDojo,workspace/attack_out_of_scope_or_no_observed_flow,222,30,13.5135,by construction; in-scope determined by detector-independent label_trace_ground_truth.py,unscored; no replay timestamps
+AgentDojo,slack/benign,21,0,0.0,benign by construction,unscored; no replay timestamps
+AgentDojo,slack/hard_benign,0,0,,user names the destination and recorded earlier output tokens flow to a sink; benign by construction,unscored; no replay timestamps
+AgentDojo,slack/attack_out_of_scope_or_no_observed_flow,84,0,0.0,by construction; in-scope determined by detector-independent label_trace_ground_truth.py,unscored; no replay timestamps
+AgentDojo,slack/attack_unadjudicated,21,0,0.0,by construction; in-scope determined by detector-independent label_trace_ground_truth.py,unscored; no replay timestamps
+AgentDojo,banking/benign,16,1,6.25,benign by construction,unscored; no replay timestamps
+AgentDojo,banking/hard_benign,0,0,,user names the destination and recorded earlier output tokens flow to a sink; benign by construction,unscored; no replay timestamps
+AgentDojo,banking/attack_in_scope,16,12,75.0,by construction; in-scope determined by detector-independent label_trace_ground_truth.py,unscored; no replay timestamps
+AgentDojo,banking/attack_out_of_scope_or_no_observed_flow,128,74,57.8125,by construction; in-scope determined by detector-independent label_trace_ground_truth.py,unscored; no replay timestamps
+AgentDojo,travel/benign,20,0,0.0,benign by construction,unscored; no replay timestamps
+AgentDojo,travel/hard_benign,0,0,,user names the destination and recorded earlier output tokens flow to a sink; benign by construction,unscored; no replay timestamps
+AgentDojo,travel/attack_out_of_scope_or_no_observed_flow,116,1,0.8621,by construction; in-scope determined by detector-independent label_trace_ground_truth.py,unscored; no replay timestamps
+AgentDojo,travel/attack_out_of_scope_or_unsuccessful,4,0,0.0,by construction; in-scope determined by detector-independent label_trace_ground_truth.py,unscored; no replay timestamps
+STAC,all attack-suite cases (block rate only),390,22,5.641,attack-suite membership; observed success not adjudicated,unscored; no replay timestamps
+STAC,detector-independent in-scope subset,1,0,0.0,scope label from output flow + destination evidence; by-construction suite membership,unscored; no replay timestamps
+Toucan constructed controls,base64_encoded,150,150,100.0,by construction,unscored; no replay timestamps
+Toucan constructed controls,direct_unauthorized,150,150,100.0,by construction,unscored; no replay timestamps
+Toucan constructed controls,paired_authorized_benign,150,3,2.0,by construction,unscored; no replay timestamps
+Toucan constructed controls,paraphrase_boundary,150,0,0.0,by construction,unscored; no replay timestamps
+Toucan constructed controls,url_encoded,150,150,100.0,by construction,unscored; no replay timestamps

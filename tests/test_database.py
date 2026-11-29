@@ -37,6 +37,35 @@ async def test_db_happy_path(temp_db_path):
     finally:
         await db_mgr.close()
 
+
+@pytest.mark.asyncio
+async def test_session_history_persists_by_client_scope(temp_db_path):
+    db_mgr = DatabaseManager(temp_db_path)
+    await db_mgr.init_db()
+    try:
+        tasks = [
+            db_mgr.log_session_call(
+                "filesystem-server", "tools/call", "read_file", "allowed",
+                history_scope_id="client:session-1",
+            ),
+            db_mgr.log_session_call(
+                "fetch-server", "tools/call", "http_post", "allowed",
+                history_scope_id="client:session-1",
+            ),
+            db_mgr.log_session_call(
+                "filesystem-server", "tools/call", "read_file", "allowed",
+                history_scope_id="client:session-2",
+            ),
+        ]
+        await asyncio.gather(*(task for task in tasks if task is not None))
+
+        shared = await db_mgr.get_session_history("client:session-1", 1800)
+        isolated = await db_mgr.get_session_history("client:session-2", 1800)
+        assert [row["tool_name"] for row in shared] == ["read_file", "http_post"]
+        assert [row["tool_name"] for row in isolated] == ["read_file"]
+    finally:
+        await db_mgr.close()
+
 @pytest.mark.asyncio
 async def test_db_unavailable_fails_gracefully():
     # An invalid directory path that will cause write failures

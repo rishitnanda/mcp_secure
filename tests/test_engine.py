@@ -48,7 +48,9 @@ def test_engine_integration_ast_before_namespace(policy_engine):
         method="tools/call",
         params={
             "name": "fetch_url", # Namespace lock violation
-            "arguments": {"code": "import os"} # AST violation (and "code" triggers AST scan)
+                # Importing os alone is allowed by the fine-grained AST policy;
+                # invoking a blocked capability proves AST still precedes namespace.
+                "arguments": {"code": "import os\nos.system('id')"}
         }
     )
     result = policy_engine.evaluate(req, conn)

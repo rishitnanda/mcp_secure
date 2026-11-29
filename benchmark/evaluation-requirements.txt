@@ -1,0 +1,6 @@
+# AgentDojo v1.2.2 ground-truth replay.
+agentdojo==0.1.35
+
+# Tau-bench implementation is included under datasets/tau-bench/tau_bench.
+# Toucan parquet replay additionally uses pyarrow.
+pyarrow>=15.0

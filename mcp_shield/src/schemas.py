@@ -82,6 +82,7 @@ class MCPSecHeader(BaseModel):
     timestamp: float
     nonce: str = Field(..., min_length=1)
     hmac: str = Field(..., min_length=1)
+    client_session_id: Optional[str] = None
 
     @field_validator("timestamp")
     @classmethod

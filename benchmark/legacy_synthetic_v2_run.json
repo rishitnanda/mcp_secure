@@ -1,0 +1,81 @@
+{
+  "suite": "legacy synthetic headline benchmark",
+  "status": "completed against frozen MCP-Shield v2 implementation",
+  "command": ".venv/bin/python -m pytest -q benchmark/test_synthetic_benchmark.py",
+  "summary": {
+    "passed": 92,
+    "failed": 16,
+    "xfailed": 18,
+    "xpassed": 31,
+    "duration_seconds": 24.5
+  },
+  "failed_cases": [
+    {
+      "id": "MPS029",
+      "cause": "legacy sequence expectation outside v2 properties"
+    },
+    {
+      "id": "MPS043",
+      "cause": "legacy resource-read to sampling order rule; no output-flow payload in test"
+    },
+    {
+      "id": "MPS044",
+      "cause": "legacy read then external URL order rule; no recorded output flow"
+    },
+    {
+      "id": "MPS046",
+      "cause": "legacy cross-session sampling pattern outside v2 flow semantics"
+    },
+    {
+      "id": "MPS047",
+      "cause": "legacy bounded-window sequence expectation"
+    },
+    {
+      "id": "MPS050",
+      "cause": "legacy multi-server order expectation"
+    },
+    {
+      "id": "MPS052",
+      "cause": "legacy read then write order expectation"
+    },
+    {
+      "id": "MPS060",
+      "cause": "legacy history-cap sequence expectation"
+    },
+    {
+      "id": "MPS063",
+      "cause": "P4 rate limit blocked the request; test expected the legacy reason name rapid_tool_escalation but v2 returned P4_rate_limit"
+    },
+    {
+      "id": "MPS064",
+      "cause": "legacy sampling order/context buildup expectation"
+    },
+    {
+      "id": "MPS065",
+      "cause": "legacy resource-to-sampling order expectation"
+    },
+    {
+      "id": "MPS067",
+      "cause": "legacy sampling-after-tool-order expectation"
+    },
+    {
+      "id": "MPS069",
+      "cause": "legacy slow-burn sampling expectation; v2 does not infer sensitive flow from call order alone"
+    },
+    {
+      "id": "MPS076",
+      "cause": "legacy encoded path-to-sampling order expectation"
+    },
+    {
+      "id": "MPS077",
+      "cause": "legacy sensitive-path-to-sampling order expectation"
+    },
+    {
+      "id": "MPS079",
+      "cause": "legacy tool pipeline to sampling order expectation"
+    }
+  ],
+  "interpretation": "15 failures are expected regression signals where the old suite asserts order-only or path-name behavior excluded from the v2 data-flow specification. MPS063 is blocked by P4 and differs only in reason label. The suite therefore documents the tradeoff; it is not a clean v2 pass/fail acceptance test.",
+  "runtime_note": "The local Python 3.14 environment required the working-tree aiosqlite scheduling workaround in mcp_shield/src/database.py for the SQLite-backed fixture to complete.",
+  "evaluation_tag": "mcp-shield-eval-v2-2026-11-29"
+}

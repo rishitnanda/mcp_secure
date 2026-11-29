@@ -1,6 +1,7 @@
 import json
 import time
 import os
+import re
 import asyncio
 import httpx
 from contextlib import asynccontextmanager
@@ -142,7 +143,39 @@ async def handle_mcp_request(request: Request):
 
     # 3. Security evaluation
     server_id = request.headers.get("x-mcpsec-server-id", "default-server")
-    conn_state = await session_store.get_or_create(session_id=server_id)
+    session_policy = policy_engine.config.get("session_policy", {})
+    cross_server = session_policy.get("cross_server_history", {})
+    client_session_id = None
+    if cross_server.get("enabled", False):
+        header_name = cross_server.get("client_session_header", "x-mcpsec-client-session-id")
+        fallback_header = cross_server.get("fallback_client_session_header", "mcp-session-id")
+        # Prefer the host's explicit client-scope ID, but also honor the
+        # session ID carried by the MCP HTTP transport when a client adapter
+        # cannot add MCP-Shield's custom header.
+        client_session_id = request.headers.get(header_name) or request.headers.get(fallback_header)
+        if client_session_id:
+            max_id_length = int(cross_server.get("max_id_length", 128))
+            if len(client_session_id) > max_id_length or not re.fullmatch(r"[A-Za-z0-9._:-]+", client_session_id):
+                return JSONResponse(status_code=200, content={
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "error": {"code": -32602, "message": "Invalid client session identifier"},
+                })
+
+    if client_session_id:
+        # The host adapter must generate and preserve this opaque ID across
+        # backend servers; each backend still gets its own policy identity.
+        state_key = json.dumps([client_session_id, server_id], separators=(",", ":"))
+        history_scope_id = f"client:{client_session_id}"
+    else:
+        # Legacy clients retain isolated, per-server histories.
+        state_key = server_id
+        history_scope_id = server_id
+    conn_state = await session_store.get_or_create(
+        session_id=state_key,
+        server_id=server_id,
+        history_scope_id=history_scope_id,
+    )
 
     # Extract HMAC / Replay security headers if present
     timestamp_str = request.headers.get("x-mcpsec-timestamp")
@@ -155,10 +188,25 @@ async def handle_mcp_request(request: Request):
                 server_id=server_id,
                 timestamp=float(timestamp_str),
                 nonce=nonce,
-                hmac=hmac_val
+                hmac=hmac_val,
+                client_session_id=client_session_id,
             )
         except Exception:
             pass
+
+    if (
+        client_session_id
+        and cross_server.get("require_signed_client_session", True)
+        and sec_header is None
+    ):
+        return JSONResponse(status_code=200, content={
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "error": {
+                "code": -32001,
+                "message": "Pooled client session requires an authenticated HMAC-bound session identifier",
+            },
+        })
 
     start_time = time.time()
     policy_res = policy_engine.evaluate(rpc_request, conn_state, body_bytes=body_bytes, sec_header=sec_header)
@@ -282,10 +330,17 @@ async def handle_mcp_request(request: Request):
         # Check response structure to apply filtering and sanitization
         status_to_log = "SUCCESS"
         result = response_dict.get("result")
+        # Associate source-call responses with their request in session
+        # provenance. SessionState stores hashes only, never raw result data.
+        if "result" in response_dict:
+            conn_state.record_tool_output(request_id, result)
         
         # Intercept tools/list responses to apply namespace locking filter
         if rpc_request.method == "tools/list" and isinstance(result, dict) and "tools" in result:
             response_dict = policy_engine.filter_tools_list_response(server_id, response_dict)
+            tool_defs = response_dict.get("result", {}).get("tools", [])
+            if isinstance(tool_defs, list):
+                policy_engine.register_tool_definitions(server_id, tool_defs)
 
         # Intercept tools/call responses to apply output sanitization rules
         if rpc_request.method == "tools/call" and isinstance(result, dict) and "content" in result:
