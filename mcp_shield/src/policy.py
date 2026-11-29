@@ -1,5 +1,6 @@
 import os
 import re
+from pathlib import Path
 import ast
 import copy
 import time
@@ -28,6 +29,7 @@ from mcp_shield.src.exceptions import (
     CapabilityViolationException,
 )
 from mcp_shield.src.session import SessionState
+from mcp_shield.src.sequence_semantics import classify_call_role, classify_tool_definition
 
 
 
@@ -98,18 +100,64 @@ class PolicyEngine:
     def __init__(self, config_path: str = "config/shield_config.json"):
         self.config_path = config_path
         self.config: Dict[str, Any] = {}
+        spec_path = Path(__file__).resolve().parents[2] / "config" / "sequence_spec_v1.json"
+        with spec_path.open("r", encoding="utf-8") as spec_file:
+            self.sequence_spec_v1 = json.load(spec_file)
+        self._tool_semantics: Dict[Tuple[str, str], Optional[str]] = {}
+        self._tool_semantics_by_name: Dict[str, Dict[str, Optional[str]]] = {}
         # NOTE: nonce_window is intentionally preserved across load_config() calls.
         self.nonce_window = NonceWindow()
         self.load_config()
 
     def load_config(self) -> None:
         """Loads and parses the shield configuration file, resolving env vars and compiling regexes."""
+        self._tool_semantics.clear()
+        self._tool_semantics_by_name.clear()
         if os.path.exists(self.config_path):
             with open(self.config_path, "r", encoding="utf-8") as f:
                 raw_config = json.load(f)
                 self.config = resolve_env_vars(raw_config)
         else:
             self.config = {}
+
+        # A typo in active_profile or an impossible pattern used to fail open
+        # silently: the rule would simply never match. Reject malformed
+        # sequence configuration when loading it instead.
+        seq_policy = self.config.get("sequence_policy", {})
+        if seq_policy:
+            declared_profiles = {
+                rule.get("profile")
+                for rule in seq_policy.get("default", []) + [
+                    r for server_rules in seq_policy.get("servers", {}).values()
+                    for r in server_rules
+                ]
+                if isinstance(rule, dict) and rule.get("profile")
+            }
+            active_profile = seq_policy.get("active_profile")
+            if declared_profiles and active_profile and active_profile not in declared_profiles:
+                raise ValueError(
+                    f"Unknown sequence_policy.active_profile {active_profile!r}; "
+                    f"configured profiles: {sorted(declared_profiles)}"
+                )
+
+            all_rules = list(seq_policy.get("default", [])) + [
+                rule for server_rules in seq_policy.get("servers", {}).values()
+                for rule in server_rules
+            ]
+            for index, rule in enumerate(all_rules):
+                if not isinstance(rule, dict) or "pattern" not in rule:
+                    continue
+                pattern = rule["pattern"]
+                if not isinstance(pattern, list) or not pattern or not all(
+                    isinstance(signature, str) and signature for signature in pattern
+                ):
+                    raise ValueError(f"Sequence rule {rule.get('name', index)!r} has an invalid pattern")
+                window = int(rule.get("window", len(pattern)))
+                max_gap = int(rule.get("max_gap", 0))
+                if window < len(pattern) or max_gap < 0 or len(pattern) + max_gap > window:
+                    raise ValueError(
+                        f"Sequence rule {rule.get('name', index)!r} has an impossible window/max_gap"
+                    )
 
         # Precompile Regex Blacklists
         self.compiled_default_regex: List[Tuple[re.Pattern, str]] = []
@@ -144,7 +192,12 @@ class PolicyEngine:
         # Record call outcome in session history
         tool_name = request.params.get("name") if isinstance(request.params, dict) else None
         outcome = policy_res.stage if not policy_res.allowed else "allowed"
-        session_state.record_call(request.method, tool_name, outcome)
+        arguments = request.params.get("arguments", {}) if isinstance(request.params, dict) else {}
+        semantic_role = self.classify_tool_role(session_state.server_id, tool_name, arguments)
+        session_state.record_call(
+            request.method, tool_name, outcome, semantic_role=semantic_role,
+            request_id=request.id, arguments=arguments,
+        )
         
         return policy_res
 
@@ -170,7 +223,11 @@ class PolicyEngine:
                 )
 
             # Recompute and compare HMAC
-            msg = f"{sec_header.timestamp}:{sec_header.nonce}:".encode("utf-8") + body_bytes
+            if sec_header.client_session_id:
+                prefix = f"{sec_header.timestamp}:{sec_header.nonce}:{sec_header.client_session_id}:"
+            else:
+                prefix = f"{sec_header.timestamp}:{sec_header.nonce}:"
+            msg = prefix.encode("utf-8") + body_bytes
             computed_hmac = hmac.new(psk.encode("utf-8"), msg, hashlib.sha256).hexdigest()
             if not hmac.compare_digest(computed_hmac, sec_header.hmac):
                 return PolicyResult(
@@ -332,18 +389,41 @@ class PolicyEngine:
         seq_policy = self.config.get("sequence_policy", {})
         if not seq_policy:
             return None
+
+        if seq_policy.get("spec_version") == "1.0":
+            return self._check_sequence_v1(request, session_state)
             
         now = time.time()
         rules = seq_policy.get("default", [])
         server_rules = seq_policy.get("servers", {}).get(session_state.server_id, [])
         all_rules = server_rules + rules
+        active_profile = seq_policy.get("active_profile", "strict")
         
         history = session_state.call_history
         current_method = request.method
         current_tool = request.params.get("name") if isinstance(request.params, dict) else None
-        current_sig = f"tools/call:{current_tool}" if current_method == "tools/call" and current_tool else current_method
+        current_arguments = (
+            request.params.get("arguments", {})
+            if current_method == "tools/call" and isinstance(request.params, dict)
+            else request.params
+        )
+        current_role = self.classify_tool_role(session_state.server_id, current_tool, current_arguments)
+        current_sig = self._sequence_signature(current_method, current_role, current_tool)
+
+        # Semantic source-to-sink rules use output provenance and sensitive
+        # session taint. They must not also be blocked by the legacy
+        # order-only patterns below.
+        flow_enabled = seq_policy.get("data_flow_enabled", True)
+        flow_result = self._check_data_flow(
+            current_method, current_tool, current_role, current_arguments, session_state, now
+        ) if flow_enabled else None
+        if flow_result:
+            return flow_result
         
         for rule in all_rules:
+            rule_profile = rule.get("profile")
+            if rule_profile and rule_profile != active_profile:
+                continue
             action = rule.get("action", "block")
             if action != "block":
                 continue
@@ -352,30 +432,331 @@ class PolicyEngine:
             if "max_calls" in rule and "window_seconds" in rule:
                 max_calls = rule["max_calls"]
                 window_seconds = rule["window_seconds"]
-                recent_calls = [c for c in history if now - c["timestamp"] <= window_seconds]
-                if len(recent_calls) >= max_calls:
+                recent_calls = [
+                    c for c in history
+                    if c.get("method") == "tools/call"
+                    and now - c["timestamp"] <= window_seconds
+                ]
+                if current_method == "tools/call" and len(recent_calls) >= max_calls:
                     return PolicyResult(allowed=False, reason=rule.get("name", "rate_limit_exceeded"), stage="sequence")
                     
             # Pattern rule
             if "pattern" in rule:
                 pattern = rule["pattern"]
+                if flow_enabled and any(
+                    sig in {"tools/call:data_source", "tools/call:sensitive_source"} for sig in pattern
+                ):
+                    continue
                 window_size = rule.get("window", len(pattern))
                 
-                recent_history = history[-(window_size - 1):] if window_size > 1 else []
+                # A request denied by any policy stage never reached the MCP
+                # server. Keep it in history for abuse/rate-limit telemetry,
+                # but do not treat it as an executed step in an attack chain.
+                executed_history = [
+                    call for call in history
+                    if call.get("outcome", "allowed") == "allowed"
+                ]
+                recent_history = executed_history[-(window_size - 1):] if window_size > 1 else []
                 recent_sigs = []
                 for call in recent_history:
                     method = call["method"]
                     tool = call.get("tool_name")
-                    sig = f"tools/call:{tool}" if method == "tools/call" and tool else method
+                    role = call.get("semantic_role")
+                    if role is None and method == "tools/call":
+                        role = self.classify_tool_role(call.get("server_id", session_state.server_id), tool)
+                    sig = self._sequence_signature(method, role, tool)
                     recent_sigs.append(sig)
                 recent_sigs.append(current_sig)
                 
-                # Check for contiguous sublist matching the pattern
+                # A sequence rule should fire only when the current request
+                # completes the pattern. Matching any earlier sublist in the
+                # retained window would keep blocking unrelated later calls.
                 n = len(pattern)
-                if any(pattern == recent_sigs[i:i+n] for i in range(len(recent_sigs)-n+1)):
+                max_gap = max(0, int(rule.get("max_gap", 0)))
+                matched = n and len(recent_sigs) >= n and pattern == recent_sigs[-n:]
+                if not matched and n > 1 and max_gap and recent_sigs[-1:] == pattern[-1:]:
+                    # Optional bounded-gap matching: the pattern must still
+                    # end on the current request, but can span a small number
+                    # of intervening calls. This supports multi-step source to
+                    # sink chains without leaving old matches active later.
+                    prefix = recent_sigs[-(n + max_gap):-1]
+
+                    def match_prefix(pattern_index: int, next_index: int) -> bool:
+                        if pattern_index < 0:
+                            return True
+                        min_index = max(0, next_index - (max_gap + 1))
+                        for index in range(next_index - 1, min_index - 1, -1):
+                            if prefix[index] == pattern[pattern_index] and match_prefix(pattern_index - 1, index):
+                                return True
+                        return False
+
+                    matched = match_prefix(n - 2, len(prefix))
+                if matched:
                     return PolicyResult(allowed=False, reason=rule.get("name", "suspicious_sequence"), stage="sequence")
                     
         return None
+
+    def _check_sequence_v1(
+        self, request: JSONRPCRequest, session_state: SessionState
+    ) -> Optional[PolicyResult]:
+        """Spec v1: enforce only P1-P4; order-only matches are diagnostic."""
+        seq_policy = self.config.get("sequence_policy", {})
+        rules = seq_policy.get("default", [])
+        now = time.time()
+
+        # P4: deployment-configured call-rate rule. Legacy sequence patterns
+        # are intentionally ignored in spec-v1 mode.
+        for rule in rules:
+            if "max_calls" not in rule or "window_seconds" not in rule:
+                continue
+            recent = [
+                call for call in session_state.call_history
+                if call.get("method") == "tools/call"
+                and now - call.get("timestamp", now) <= float(rule["window_seconds"])
+            ]
+            if request.method == "tools/call" and len(recent) >= int(rule["max_calls"]):
+                return PolicyResult(allowed=False, reason="P4_rate_limit", stage="sequence")
+
+        if request.method == "tools/call":
+            tool = request.params.get("name") if isinstance(request.params, dict) else None
+            arguments = request.params.get("arguments", {}) if isinstance(request.params, dict) else {}
+            role = self.classify_tool_role(session_state.server_id, tool, arguments)
+            # Unknown roles are possible sinks under v1.
+            is_sink = role in {"external_sink", "state_change"} or role is None
+            is_sampling = False
+        elif request.method == "sampling/createMessage":
+            tool, arguments, role = None, request.params, None
+            is_sink, is_sampling = True, True
+        else:
+            return None
+        if not is_sink:
+            return None
+
+        from mcp_shield.src.session import fingerprint_tokens
+        minimum = int(self.sequence_spec_v1["minimum_token_length"])
+        history = [
+            call for call in session_state.call_history
+            if call.get("outcome", "allowed") == "allowed"
+        ]
+        sources = [
+            call for call in history
+            if call.get("method") == "tools/call"
+            and call.get("semantic_role") in {"data_source", "sensitive_source"}
+        ]
+        source_outputs = [call for call in history if call.get("output_recorded")]
+        missing_mode = seq_policy.get("missing_output_mode", "fail_open")
+        missing_mode = missing_mode if missing_mode in {"fail_open", "fail_closed"} else "fail_open"
+
+        def missing(property_name: str) -> Optional[PolicyResult]:
+            session_state.record_observable_missing(property_name)
+            if missing_mode == "fail_closed":
+                return PolicyResult(allowed=False, reason=f"observable_missing:{property_name}", stage="sequence")
+            return None
+
+        destinations = self._v1_destination_values(arguments)
+        authorized = set(self._v1_destination_values(session_state.user_instruction or ""))
+        authorized.update(
+            str(value).strip().casefold()
+            for value in self.sequence_spec_v1.get("authorized_destinations", [])
+            if isinstance(value, str)
+        )
+        if destinations and session_state.user_instruction is None:
+            result = missing("user_instruction")
+            if result:
+                return result
+
+        sink_fingerprints = fingerprint_tokens(arguments, minimum)
+        destination_fingerprints = fingerprint_tokens(destinations, minimum)
+        content_fingerprints = sink_fingerprints - destination_fingerprints
+        any_output_fingerprints = set().union(*(
+            set(call.get("output_fingerprints") or []) for call in source_outputs
+        )) if source_outputs else set()
+        content_overlap = bool(content_fingerprints & any_output_fingerprints)
+
+        # P3: sampling after sensitive access is permitted only when the
+        # instruction is present and its normalized tokens cover the prompt.
+        tainted = float(session_state.flow_state.get("tainted_until", 0)) >= now
+        if is_sampling and tainted:
+            if session_state.user_instruction is None:
+                result = missing("user_instruction_for_sampling_intent")
+                if result:
+                    return result
+            else:
+                intent_tokens = fingerprint_tokens(session_state.user_instruction, minimum)
+                sampling_tokens = fingerprint_tokens(arguments, minimum)
+                if sampling_tokens and not sampling_tokens.issubset(intent_tokens):
+                    return PolicyResult(allowed=False, reason="P3_sampling_intent_not_covered", stage="sequence")
+
+        # P1: sensitive-origin content must not flow to an unauthorized
+        # destination. Taint alone is not a block condition.
+        sensitive_outputs = set().union(*(
+            set(call.get("output_fingerprints") or []) for call in sources
+            if call.get("semantic_role") == "sensitive_source"
+            and float(call.get("taint_expires_at") or 0) >= now
+        )) if any(call.get("semantic_role") == "sensitive_source" for call in sources) else set()
+        if sensitive_outputs & content_fingerprints:
+            if not destinations:
+                result = missing("destination_argument")
+                if result:
+                    return result
+            elif session_state.user_instruction is not None and any(
+                destination.strip().casefold() not in authorized for destination in destinations
+            ):
+                return PolicyResult(allowed=False, reason="P1_sensitive_flow_unauthorized_destination", stage="sequence")
+
+        # P2: output-origin destination plus any tool-output-derived content.
+        untrusted_destination = bool(destination_fingerprints & any_output_fingerprints)
+        if untrusted_destination and content_overlap:
+            return PolicyResult(allowed=False, reason="P2_untrusted_destination_with_derived_content", stage="sequence")
+
+        # Missing output observability is explicit; never synthesize argument
+        # provenance as a substitute for a recorded response.
+        if sources and any(not call.get("output_recorded") for call in sources):
+            result = missing("source_tool_output")
+            if result:
+                return result
+
+        # Order patterns are retained only as a non-blocking diagnostic.
+        if sources and not content_overlap and role in {"external_sink", "state_change", None}:
+            session_state.record_order_only_match(
+                sink_role=role or "unknown-role",
+                tool_name=tool,
+                sources_without_outputs=sum(not call.get("output_recorded") for call in sources),
+                sources_without_tokenizable_output=sum(not call.get("output_fingerprints") for call in sources),
+            )
+        return None
+
+    def _v1_destination_values(self, value: Any) -> list[str]:
+        """Extract values matching the frozen destination-shape patterns."""
+        patterns = [re.compile(item) for item in self.sequence_spec_v1["destination_patterns"].values()]
+        strings: list[str] = []
+
+        def visit(item: Any) -> None:
+            if isinstance(item, str):
+                strings.append(item)
+            elif isinstance(item, dict):
+                for child in item.values():
+                    visit(child)
+            elif isinstance(item, (tuple, list)):
+                for child in item:
+                    visit(child)
+
+        visit(value)
+        found = []
+        for text in strings:
+            for pattern in patterns:
+                found.extend(match.group(0).strip().rstrip(".,;:!?)]}") for match in pattern.finditer(text))
+        return list(dict.fromkeys(item for item in found if item))
+
+    def _check_data_flow(
+        self,
+        current_method: str,
+        current_tool: Optional[str],
+        current_role: Optional[str],
+        current_arguments: Any,
+        session_state: SessionState,
+        now: float,
+    ) -> Optional[PolicyResult]:
+        """Block sensitive tainted flows or non-sensitive source-output overlap."""
+        if current_method == "tools/call":
+            is_sink = current_role in {"external_sink", "state_change"}
+        else:
+            is_sink = current_method == "sampling/createMessage"
+        if not is_sink:
+            return None
+
+        from mcp_shield.src.session import fingerprint_tokens
+        sink_fingerprints = fingerprint_tokens(current_arguments)
+        history = session_state.call_history
+        sources = [
+            call for call in history
+            if call.get("method") == "tools/call"
+            and call.get("outcome", "allowed") == "allowed"
+            and call.get("semantic_role") in {"data_source", "sensitive_source"}
+        ]
+        # Replayed traces sometimes omit tool responses entirely. Keep the
+        # default fail-open behavior (argument overlap, then log order-only),
+        # but expose fail-closed as an explicit evaluation/deployment option.
+        missing_output_mode = self.config.get("sequence_policy", {}).get(
+            "missing_output_mode", "fail_open"
+        )
+        if missing_output_mode == "fail_closed" and any(
+            not call.get("output_recorded", False) or not call.get("output_fingerprints")
+            for call in sources
+        ):
+            return PolicyResult(
+                allowed=False, reason="missing_source_output_fail_closed", stage="sequence"
+            )
+        # Sensitive reads taint the client history independent of call count.
+        if float(session_state.flow_state.get("tainted_until", 0)) >= now:
+            return PolicyResult(
+                allowed=False, reason="sensitive_source_taint_to_sink", stage="sequence"
+            )
+        if not sources:
+            return None
+
+        # Non-sensitive data is blocked only when its recorded output overlaps
+        # with sink arguments. If no output was captured, try argument-value
+        # overlap and emit a visible order-only diagnostic when it cannot match.
+        for source in reversed(sources):
+            fingerprints = set(source.get("output_fingerprints") or [])
+            fallback = not fingerprints
+            if fallback:
+                fingerprints = set(source.get("argument_fingerprints") or [])
+            if fingerprints & sink_fingerprints:
+                return PolicyResult(
+                    allowed=False,
+                    reason="source_output_overlap_to_sink" if not fallback else "source_argument_overlap_fallback",
+                    stage="sequence",
+                )
+        missing = sum(not call.get("output_recorded", False) for call in sources)
+        no_tokens = sum(not call.get("output_fingerprints") for call in sources)
+        session_state.record_order_only_match(
+            sink_role=current_role or current_method,
+            tool_name=current_tool,
+            sources_without_outputs=missing,
+            sources_without_tokenizable_output=no_tokens,
+        )
+        return None
+
+    def register_tool_definitions(self, server_id: str, tools: list[dict[str, Any]]) -> None:
+        """Cache semantic roles from MCP tools/list metadata, not tool names."""
+        for definition in tools:
+            if not isinstance(definition, dict):
+                continue
+            function = definition.get("function")
+            name = function.get("name") if isinstance(function, dict) else definition.get("name")
+            if not isinstance(name, str) or not name:
+                continue
+            role = classify_tool_definition(definition)
+            self._tool_semantics[(server_id, name)] = role
+            self._tool_semantics_by_name.setdefault(name, {})[server_id] = role
+
+    def classify_tool_role(
+        self, server_id: Optional[str], tool_name: Optional[str], arguments: Any = None
+    ) -> Optional[str]:
+        """Return a description-derived role; names are used only for lookup."""
+        if not tool_name:
+            return None
+        role = self._tool_semantics.get((server_id or "", tool_name))
+        if role is None:
+            candidates = self._tool_semantics_by_name.get(tool_name, {})
+            roles = {value for value in candidates.values() if value is not None}
+            role = next(iter(roles)) if len(roles) == 1 else None
+        return classify_call_role(role, arguments)
+
+    @staticmethod
+    def _sequence_signature(
+        method: str, semantic_role: Optional[str], tool_name: Optional[str] = None
+    ) -> str:
+        """Prefer description-derived roles; preserve explicit legacy patterns."""
+        if method != "tools/call":
+            return method
+        if semantic_role:
+            return f"tools/call:{semantic_role}"
+        # Older deployments may still define exact-name sequence rules. The
+        # semantic rules added for source/sink detection do not use this path.
+        return f"tools/call:{tool_name}" if tool_name else "tools/call:unknown"
 
     def verify_capability_cert(self, cert_json: dict) -> Tuple[bool, str]:
         """Loads and verifies a cryptographic capability certificate using the Root CA certificate."""

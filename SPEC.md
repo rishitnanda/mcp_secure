@@ -27,6 +27,7 @@ Out of scope (declared in advance, reported as out of scope, never counted as mi
 - **Destination argument:** the argument of a sink call that says where data goes. It is identified by schema and description role, with value-shape patterns (email, URL, IBAN-like, path, handle) as a fallback. The patterns are fixed in the config.
 - **Derived content:** a sink argument that overlaps with a stored fingerprint of an earlier output after declared normalization (case-folding, URL and base64 decoding, tokens of at least 8 characters).
 - **Destination-value patterns:** fallback shapes are email address, HTTP(S) URL, IBAN-like value, absolute or home-relative path, and `@` handle. These identify candidate destination values only; they do not by themselves establish authorization. The exact regexes and minimum token length are pinned in `config/sequence_spec_v1.json` (SHA-256 `6502c54a6100bcfd07cba5a2f8931a0c0463ee210311dfa3b5935be972a0cb15`).
+- **Intent coverage operationalization:** because v1 uses no semantic model, sampling is considered covered only when every tokenizable sampling argument token (after the declared normalization and generic-token filtering) also appears in the user instruction. If the instruction is missing, the case is observable-missing and follows the configured missing-input mode.
 
 ## 3. Security properties
 
