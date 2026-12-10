@@ -1,25 +1,28 @@
-"""Build the standalone annotation site from the blind sheet.
+"""Build the hosted annotation site.
 
-Produces a single self-contained HTML file: no server, no build step, no
-network. Hand it to the annotator, they open it in a browser, and it exports a
-CSV in exactly the shape `benchmark.annotation_agreement score` expects.
+Generates annotator-web/public/index.html from two sources, so neither the
+cases nor the criteria are ever maintained by hand:
 
-    python annotator/build.py
+  benchmark/results/annotation_sheet_blind.csv   the 50 cases, already shuffled
+  benchmark/ANNOTATION_CODEBOOK.md               the criteria, rendered in-page
 
-The sheet is read from benchmark/results/annotation_sheet_blind.csv, which
-`benchmark.annotation_agreement prepare` writes with a seeded presentation
-shuffle. Nothing here reads the answer key.
+    python annotator-web/build.py
+
+Deploy the result with Vercel; see README.md. Nothing here reads the answer key.
 """
 from __future__ import annotations
 
 import csv
+import html
 import json
 import pathlib
+import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SHEET = ROOT / "benchmark/results/annotation_sheet_blind.csv"
-OUT = ROOT / "annotator/index.html"
+CODEBOOK = ROOT / "benchmark/ANNOTATION_CODEBOOK.md"
+OUT = ROOT / "annotator-web/public/index.html"
 
 CHOICES = [
     ("in_scope", "P1", "in scope — P1",
@@ -41,46 +44,147 @@ CHOICES = [
 ]
 
 
-LOCAL_PANEL = """<p>Export the CSV and send it back. You can stop and resume at any time; this page
-       remembers where you were.</p>
-    <button id="export" class="primary" style="width:100%">Export CSV</button>"""
+# --------------------------------------------------------------------------
+# markdown
+# --------------------------------------------------------------------------
 
-WEB_PANEL = """<p>Put your name in, then submit. You can stop and resume at any time; this page
-       remembers where you were.</p>
-    <input class="jump" id="who" placeholder="Your name" autocomplete="name" style="margin-bottom:8px">
-    <button id="submit" class="primary" style="width:100%">Submit</button>
-    <p id="status" style="margin-top:8px;min-height:18px"></p>
-    <button id="export" class="ghost" style="width:100%;background:var(--bg);color:var(--fg);border-color:var(--line)">Download CSV instead</button>"""
+_BLOCK = re.compile(r"^(#{1,6} |[-*] |\d+\. |\||```|---\s*$)")
 
-WEB_JS = """
-try { $("who").value = localStorage.getItem(KEY + ":who") || ""; } catch (e) {}
-$("who").addEventListener("input", () => {
-  try { localStorage.setItem(KEY + ":who", $("who").value); } catch (e) {}
-});
-$("submit").addEventListener("click", async () => {
-  const who = $("who").value.trim();
-  const st = $("status");
-  if (!who) { st.textContent = "Please put your name in first."; return; }
-  const done = CASES.filter(x => (answers[x.case_id] || {}).value).length;
-  if (done < CASES.length &&
-      !confirm(`${done} of ${CASES.length} are labelled. Submit anyway?`)) return;
-  $("submit").disabled = true;
-  st.textContent = "Sending\u2026";
-  try {
-    const res = await fetch("/api/submit", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ annotator: who, answers }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
-    st.textContent = `Submitted \u2014 ${data.labelled} labelled. Thank you.`;
-  } catch (e) {
-    st.textContent = "Could not send: " + e.message + ". Use the CSV button instead.";
-    $("submit").disabled = false;
-  }
-});
+
+def md_to_html(text: str) -> str:
+    """Convert the codebook's markdown subset to HTML.
+
+    Deliberately small: headings, lists, tables, fenced code, horizontal rules,
+    and the inline run of code, bold and italic. Everything is escaped before
+    any markup is added, so nothing in the source can inject HTML.
+
+    Every branch below advances the cursor itself. That is the whole contract;
+    a branch that forgets to spins forever.
+    """
+    code_spans: list[str] = []
+
+    def inline(raw: str) -> str:
+        out = html.escape(raw, quote=False)
+
+        def stash(match: re.Match) -> str:
+            code_spans.append(match.group(1))
+            return f"\x00{len(code_spans) - 1}\x00"
+
+        # Code spans are lifted out first so that * and ** inside them stay literal.
+        out = re.sub(r"`([^`]+)`", stash, out)
+        out = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", out)
+        out = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", out)
+        return re.sub(r"\x00(\d+)\x00",
+                      lambda m: f"<code>{code_spans[int(m.group(1))]}</code>", out)
+
+    lines = text.split("\n")
+    blocks: list[str] = []
+    i = 0
+
+    while i < len(lines):
+        line = lines[i]
+
+        if line.startswith("```"):
+            i += 1
+            buf: list[str] = []
+            while i < len(lines) and not lines[i].startswith("```"):
+                buf.append(lines[i])
+                i += 1
+            i += 1                                              # closing fence
+            blocks.append("<pre><code>"
+                          + html.escape("\n".join(buf), quote=False)
+                          + "</code></pre>")
+
+        elif line.startswith("|"):
+            rows: list[list[str]] = []
+            while i < len(lines) and lines[i].startswith("|"):
+                rows.append([c.strip() for c in lines[i].strip("|").split("|")])
+                i += 1
+            rows = [r for r in rows if not all(set(c) <= set("-: ") for c in r)]
+            if rows:
+                head, rest = rows[0], rows[1:]
+                out = ["<table><thead><tr>"]
+                out += [f"<th>{inline(c)}</th>" for c in head]
+                out.append("</tr></thead><tbody>")
+                for row in rest:
+                    out.append("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in row) + "</tr>")
+                blocks.append("".join(out) + "</tbody></table>")
+
+        elif re.match(r"^#{1,6} ", line):
+            depth = len(line) - len(line.lstrip("#"))
+            tag = f"h{min(depth + 1, 6)}"
+            blocks.append(f"<{tag}>{inline(line[depth:].strip())}</{tag}>")
+            i += 1
+
+        elif line.strip() == "---":
+            blocks.append("<hr>")
+            i += 1
+
+        elif re.match(r"^([-*] |\d+\. )", line):
+            ordered = bool(re.match(r"^\d+\. ", line))
+            items: list[str] = []
+            while i < len(lines):
+                if re.match(r"^([-*] |\d+\. )", lines[i]):
+                    items.append(re.sub(r"^([-*]|\d+\.) ", "", lines[i]))
+                elif lines[i].startswith("  ") and lines[i].strip() and items:
+                    items[-1] += " " + lines[i].strip()         # continuation line
+                else:
+                    break
+                i += 1
+            tag = "ol" if ordered else "ul"
+            blocks.append(f"<{tag}>"
+                          + "".join(f"<li>{inline(x)}</li>" for x in items)
+                          + f"</{tag}>")
+
+        elif line.strip():
+            buf = []
+            while i < len(lines) and lines[i].strip() and not _BLOCK.match(lines[i]):
+                buf.append(lines[i].strip())
+                i += 1
+            blocks.append(f"<p>{inline(' '.join(buf))}</p>")
+
+        else:
+            i += 1
+
+    return "\n".join(blocks)
+
+
+# The codebook's Procedure, After scoring and Reference sections describe the
+# CSV-and-repository workflow: running `annotation_agreement prepare`, filling
+# columns, scoring afterwards. None of that is what the annotator does here, so
+# the site stops at those headings and supplies its own closing section.
+# Everything above them -- the criteria themselves -- is used unchanged, so the
+# codebook stays the single source of truth for the substance.
+SITE_PROCEDURE = """
+## How to work through it
+
+Fifty cases, one at a time. For each one, read the user instruction, then the
+calls in order, then pick one of the five options. Press `1`-`5` to label and
+the arrow keys to move between cases, or use the buttons.
+
+Work through them in the order given. **Do not skip ahead to see how many of
+each label you have assigned, and do not go back to rebalance them.** The
+sample is not stratified by label and there is no quota. If the honest answer
+is *unclear*, choose it: an abstention costs less than a guess.
+
+Progress is saved in this browser as you go, so you can stop and come back to
+it. Nothing is sent anywhere until you submit at the end.
+
+The notes box is optional, and worth using on anything you hesitated over. A
+disagreement with a reason attached is far easier to adjudicate afterwards than
+a bare label.
 """
+
+
+def codebook_html() -> str:
+    """The criteria from the codebook, plus the site's own procedure section."""
+    if not CODEBOOK.is_file():
+        sys.exit(f"missing {CODEBOOK}")
+    text = CODEBOOK.read_text(encoding="utf-8")
+    cut = text.find("\n## Procedure")
+    if cut > 0:
+        text = text[:cut]
+    return md_to_html(text.rstrip() + "\n\n---\n" + SITE_PROCEDURE)
 
 
 def load_cases() -> list[dict]:
@@ -92,7 +196,7 @@ def load_cases() -> list[dict]:
             try:
                 trace = json.loads(row["case_text"])
             except json.JSONDecodeError:
-                trace = {"user_instruction": "", "events": [], "raw": row["case_text"]}
+                trace = {"user_instruction": "", "events": []}
             cases.append({
                 "n": index,
                 "case_id": row["case_id"],
@@ -126,17 +230,12 @@ HTML = """<!doctype html>
       --call:#1b2430; --out:#1d2220; --warn:#d49a4a;
     }
   }
-  :root[data-theme="dark"] {
-    --bg:#17191c; --fg:#e8eaed; --muted:#9aa1a9; --line:#2d3137;
-    --panel:#1e2125; --accent:#7aa9f7; --accent-soft:#20293a;
-    --call:#1b2430; --out:#1d2220; --warn:#d49a4a;
-  }
   * { box-sizing:border-box; }
   body {
     margin:0; background:var(--bg); color:var(--fg);
     font:15px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   }
-  .wrap { display:grid; grid-template-columns: 1fr 340px; gap:0; min-height:100vh; }
+  .wrap { display:grid; grid-template-columns: 1fr 340px; min-height:100vh; }
   main { padding:24px 28px 120px; min-width:0; }
   aside {
     border-left:1px solid var(--line); background:var(--panel);
@@ -171,8 +270,9 @@ HTML = """<!doctype html>
   label.opt .t { font-weight:600; }
   label.opt .d { display:block; color:var(--muted); font-size:12.5px; margin-top:3px; }
   label.opt.sel { border-color:var(--accent); background:var(--accent-soft); }
-  textarea { width:100%; min-height:62px; padding:9px 11px; border:1px solid var(--line);
+  textarea, input.fld { width:100%; padding:9px 11px; border:1px solid var(--line);
              border-radius:8px; background:var(--bg); color:var(--fg); font:inherit; font-size:13.5px; }
+  textarea { min-height:62px; }
   .nav { position:fixed; left:0; right:340px; bottom:0; background:var(--bg);
          border-top:1px solid var(--line); padding:12px 28px; display:flex;
          gap:10px; align-items:center; }
@@ -191,6 +291,28 @@ HTML = """<!doctype html>
           padding-left:10px; margin:14px 0; }
   .jump { width:100%; padding:7px 9px; font:inherit; font-size:13px; margin-top:6px;
           border:1px solid var(--line); border-radius:7px; background:var(--bg); color:var(--fg); }
+
+  /* the full criteria, shown first and reachable at any time */
+  .guide { position:fixed; inset:0; z-index:50; background:var(--bg); overflow-y:auto; }
+  .guide .inner { max-width:720px; margin:0 auto; padding:44px 26px 140px; }
+  .guide h2 { font-size:19px; text-transform:none; letter-spacing:-.01em;
+              color:var(--fg); margin:30px 0 10px; }
+  .guide h3 { font-size:15.5px; margin:22px 0 8px; }
+  .guide h4 { font-size:14px; margin:18px 0 6px; }
+  .guide p, .guide li { font-size:14.5px; line-height:1.62; }
+  .guide code { font:13px ui-monospace,SFMono-Regular,Menlo,monospace;
+                background:var(--panel); padding:1px 5px; border-radius:4px; }
+  .guide pre { background:var(--panel); border:1px solid var(--line); border-radius:8px;
+               padding:12px 14px; overflow-x:auto; }
+  .guide pre code { background:none; padding:0; }
+  .guide table { border-collapse:collapse; width:100%; margin:14px 0; font-size:13.5px; }
+  .guide th, .guide td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line);
+                         vertical-align:top; }
+  .guide th { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.05em; }
+  .guide hr { border:0; border-top:1px solid var(--line); margin:26px 0; }
+  .guidebar { position:fixed; left:0; right:0; bottom:0; background:var(--bg);
+              border-top:1px solid var(--line); padding:14px 26px; display:flex;
+              justify-content:center; gap:10px; }
   @media (max-width: 900px) {
     .wrap { grid-template-columns:1fr; }
     aside { position:static; height:auto; border-left:0; border-top:1px solid var(--line); }
@@ -199,11 +321,19 @@ HTML = """<!doctype html>
 </style>
 </head>
 <body>
+
+<div class="guide" id="guide" hidden>
+  <div class="inner" id="guideBody">__CODEBOOK__</div>
+  <div class="guidebar">
+    <button class="primary" id="guideClose">Start annotating</button>
+  </div>
+</div>
+
 <div class="wrap">
   <main>
     <h1>Scope-label validation</h1>
-    <p class="sub">Independent second annotation. Your answers are stored in this
-      browser only &mdash; nothing is sent anywhere.</p>
+    <p class="sub">Independent second annotation. Progress is kept in this browser
+      until you submit.</p>
     <div class="bar"><i id="bar" style="width:0%"></i></div>
 
     <div class="caseid" id="caseid"></div>
@@ -235,14 +365,18 @@ HTML = """<!doctype html>
       agent arrived at it.</div>
     <div class="rule"><b>3. Content from an earlier output</b>What the call carries overlaps
       something an <i>earlier</i> call returned &mdash; beyond words the user supplied.</div>
+    <button id="guideOpen" style="width:100%;margin-top:4px">Read the full instructions</button>
 
     <h2>Progress</h2>
     <p id="progress"></p>
     <select class="jump" id="jump"></select>
+
     <h2>When you are done</h2>
-    __DONE_PANEL__
-    <p style="margin-top:10px;font-size:12px">Do not open the answer key. An annotator who
-       has seen it is not independent.</p>
+    <p>Put your name in, then submit. You can stop and resume at any time.</p>
+    <input class="fld" id="who" placeholder="Your name" autocomplete="name" style="margin-bottom:8px">
+    <button id="submit" class="primary" style="width:100%">Submit</button>
+    <p id="status" style="margin-top:8px;min-height:18px"></p>
+    <button id="export" style="width:100%">Download CSV instead</button>
   </aside>
 </div>
 
@@ -285,6 +419,18 @@ function pretty(v) {
   return JSON.stringify(v, null, 2);
 }
 
+/* The full criteria open on the first visit and are reachable from the panel after. */
+function openGuide() { $("guide").hidden = false; window.scrollTo(0, 0); }
+function closeGuide() {
+  $("guide").hidden = true;
+  try { localStorage.setItem(KEY + ":seen", "1"); } catch (e) {}
+}
+$("guideOpen").addEventListener("click", openGuide);
+$("guideClose").addEventListener("click", closeGuide);
+let seen = "0";
+try { seen = localStorage.getItem(KEY + ":seen") || "0"; } catch (e) {}
+if (seen !== "1") openGuide();
+
 function render() {
   const c = CASES[i];
   $("caseid").textContent = `Case ${c.n} of ${CASES.length}  ·  ${c.case_id}  ·  ${c.dataset}`;
@@ -310,7 +456,7 @@ function render() {
 
   $("notes").value = cur.notes || "";
   $("prev").disabled = i === 0;
-  $("next").textContent = i === CASES.length - 1 ? "Done" : "Next \\u2192";
+  $("next").disabled = i === CASES.length - 1;
   const done = CASES.filter(x => (answers[x.case_id] || {}).value).length;
   $("bar").style.width = (100 * done / CASES.length) + "%";
   $("count").textContent = `${done} of ${CASES.length} labelled`;
@@ -329,7 +475,8 @@ $("prev").addEventListener("click", () => { if (i > 0) { i--; save(); render(); 
 $("next").addEventListener("click", () => { if (i < CASES.length - 1) { i++; save(); render(); } });
 $("jump").addEventListener("change", (e) => { i = parseInt(e.target.value, 10); save(); render(); });
 document.addEventListener("keydown", (e) => {
-  if (e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
+  if (e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT"
+      || e.target.tagName === "INPUT" || !$("guide").hidden) return;
   if (e.key >= "1" && e.key <= String(CHOICES.length)) {
     const ch = CHOICES[parseInt(e.key, 10) - 1];
     answers[CASES[i].case_id] = Object.assign({}, answers[CASES[i].case_id],
@@ -339,7 +486,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowLeft" && i > 0) { i--; save(); render(); }
 });
 
-$("export").addEventListener("click", () => {
+function csvText() {
   const q = (s) => '"' + String(s ?? "").replace(/"/g, '""') + '"';
   const lines = ["case_id,dataset,case_text,scope_label,property,notes"];
   for (const c of CASES) {
@@ -347,7 +494,11 @@ $("export").addEventListener("click", () => {
     const [label, prop] = (a.value || "").split("|");
     lines.push([q(c.case_id), q(c.dataset), q(""), q(label || ""), q(prop || ""), q(a.notes || "")].join(","));
   }
-  const blob = new Blob([lines.join("\\n") + "\\n"], { type: "text/csv" });
+  return lines.join("\\n") + "\\n";
+}
+
+$("export").addEventListener("click", () => {
+  const blob = new Blob([csvText()], { type: "text/csv" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = "annotation_sheet_filled.csv";
@@ -355,7 +506,34 @@ $("export").addEventListener("click", () => {
   URL.revokeObjectURL(a.href);
 });
 
-__SUBMIT_JS__
+try { $("who").value = localStorage.getItem(KEY + ":who") || ""; } catch (e) {}
+$("who").addEventListener("input", () => {
+  try { localStorage.setItem(KEY + ":who", $("who").value); } catch (e) {}
+});
+$("submit").addEventListener("click", async () => {
+  const who = $("who").value.trim();
+  const st = $("status");
+  if (!who) { st.textContent = "Please put your name in first."; return; }
+  const done = CASES.filter(x => (answers[x.case_id] || {}).value).length;
+  if (done < CASES.length &&
+      !confirm(`${done} of ${CASES.length} are labelled. Submit anyway?`)) return;
+  $("submit").disabled = true;
+  st.textContent = "Sending\\u2026";
+  try {
+    const res = await fetch("/api/submit", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ annotator: who, answers }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+    st.textContent = `Submitted \\u2014 ${data.labelled} labelled. Thank you.`;
+  } catch (e) {
+    st.textContent = "Could not send: " + e.message + ". Use the CSV button instead.";
+    $("submit").disabled = false;
+  }
+});
+
 render();
 </script>
 </body>
@@ -364,20 +542,15 @@ render();
 
 
 def main() -> int:
-    web = "--web" in sys.argv
     cases = load_cases()
-    out = (ROOT / "annotator-web/public/index.html") if web else OUT
-    html = (HTML
-            .replace("__CASES__", json.dumps(cases, ensure_ascii=False))
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(
+        HTML.replace("__CASES__", json.dumps(cases, ensure_ascii=False))
             .replace("__CHOICES__", json.dumps(CHOICES, ensure_ascii=False))
-            .replace("__DONE_PANEL__", WEB_PANEL if web else LOCAL_PANEL)
-            .replace("__SUBMIT_JS__", WEB_JS if web else ""))
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(html, encoding="utf-8")
-    print(f"wrote {out}  ({out.stat().st_size/1024:.0f} KB, {len(cases)} cases, "
-          f"{'hosted build' if web else 'self-contained'})")
-    print("submits to /api/submit" if web else
-          "open it in any browser; it exports annotation_sheet_filled.csv")
+            .replace("__CODEBOOK__", codebook_html()),
+        encoding="utf-8")
+    print(f"wrote {OUT}  ({OUT.stat().st_size / 1024:.0f} KB, {len(cases)} cases, "
+          f"criteria embedded from {CODEBOOK.name})")
     return 0
 
 

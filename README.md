@@ -330,8 +330,15 @@ make clean              # drop caches and build artefacts
 For double-blind submission:
 
 ```bash
-bash scripts/anonymize_artifact.sh ../mcp-shield-artifact-anon
+make artifact
 ```
+
+The bundle is a **snapshot of the working tree, not a build product**: it goes
+stale the moment anything in the repository changes. Refresh it immediately
+before uploading rather than relying on one staged earlier. `make artifact`
+replaces an existing bundle in place; it refuses to touch a destination that
+does not hold both `SPEC.md` and `src/mcp_shield/`, so a mistyped path cannot
+delete an unrelated directory.
 
 This copies the code, configs, committed traces and results — no git history,
 no datasets, no paper sources — replaces the four identifying strings

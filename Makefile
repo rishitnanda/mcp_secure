@@ -38,6 +38,9 @@ docker-up:                ## Gateway + trusted + adversarial mock servers
 docker-down:              ## Tear the stack down
 	docker compose down
 
+artifact:                 ## Refresh the anonymized review bundle (snapshot: re-run before uploading)
+	bash scripts/anonymize_artifact.sh --force
+
 clean:                    ## Remove caches and build artefacts
 	find . -path ./venv -prune -o -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 	find . -path ./venv -prune -o -type f -name "*.py[cod]" -delete 2>/dev/null || true

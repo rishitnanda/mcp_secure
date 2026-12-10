@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Produce an anonymized copy of the artifact for double-blind review.
 #
-#   bash scripts/anonymize_artifact.sh [destination]
+#   bash scripts/anonymize_artifact.sh [destination] [--force]
 #
 # Default destination: ../mcp-shield-artifact-anon
+#
+# The bundle is a snapshot, not a build product: it goes stale the moment the
+# repository changes. Refresh it immediately before uploading, with --force to
+# replace an existing one (or `make artifact`).
 #
 # The working repository is never modified. The copy contains the code, the
 # configs, the committed traces and the results — no git history, no datasets,
@@ -12,7 +16,16 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEST="${1:-$(dirname "$ROOT")/mcp-shield-artifact-anon}"
+
+FORCE=0
+DEST=""
+for arg in "$@"; do
+  case "$arg" in
+    --force) FORCE=1 ;;
+    *)       DEST="$arg" ;;
+  esac
+done
+DEST="${DEST:-$(dirname "$ROOT")/mcp-shield-artifact-anon}"
 
 # Strings that must not appear in the copy. Extend this list, never shorten it.
 # Deliberately NOT a generic /home/<user>/ rule: the test fixtures and the
@@ -24,7 +37,18 @@ PATTERNS='rishit|nanda|iiit|@research\.'
 info() { printf '\033[0;34m==>\033[0m %s\n' "$*"; }
 die()  { printf '\033[0;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
-[ -e "$DEST" ] && die "$DEST already exists — remove it or name another destination"
+if [ -e "$DEST" ]; then
+  if [ "$FORCE" = "1" ]; then
+    # Only ever replace something that looks like one of our own bundles, so a
+    # mistyped destination cannot delete an unrelated directory.
+    [ -f "$DEST/SPEC.md" ] && [ -d "$DEST/src/mcp_shield" ] \
+      || die "$DEST exists but does not look like an artifact bundle — refusing to replace it"
+    info "replacing the existing bundle at $DEST"
+    rm -rf "$DEST"
+  else
+    die "$DEST already exists — pass --force to replace it, or name another destination"
+  fi
+fi
 
 info "exporting tracked and new files to $DEST"
 mkdir -p "$DEST"
@@ -34,6 +58,9 @@ mkdir -p "$DEST"
 ( cd "$ROOT" && git ls-files -co --exclude-standard ) \
   | grep -vE '^(data/external/|data/cache/|ada/|results_ada/|scripts/anonymize_artifact\.sh$)' \
   | while IFS= read -r file; do
+      # git lists what the index knows, which includes files deleted in the
+      # working tree but not yet staged. Skip those rather than dying on cp.
+      [ -f "$ROOT/$file" ] || continue
       mkdir -p "$DEST/$(dirname "$file")"
       cp -p "$ROOT/$file" "$DEST/$file"
     done
