@@ -71,6 +71,149 @@ def _key() -> dict[str, dict]:
     return out
 
 
+# --------------------------------------------------------------------------
+# drawing the sample
+# --------------------------------------------------------------------------
+
+DRAW_SEED = 20261211
+
+# The sample has two strata, and they answer different questions.
+#
+#   kappa     AgentDojo cases the scope labeler adjudicates. Both annotators
+#             have a label here, so Cohen's kappa is defined and this stratum
+#             is what the reproducibility claim rests on. Drawn stratified by
+#             label class and then by suite, so no class is left too thin to
+#             say anything about; kappa is therefore conditional on that
+#             design and is reported as such, alongside per-class agreement.
+#
+#   coverage  STAC. `stac_spec_v2_results.json` records its ground truth as
+#             "attack-suite membership/by-construction only; observed attack
+#             success is not adjudicated", and scope_v3 returns `unadjudicated`
+#             for all 390 cases, so there is no first-annotator label to agree
+#             with and kappa is undefined. A human can still read these traces
+#             -- they carry a user instruction and tool outputs -- so they are
+#             annotated for their own sake: the result is a human-adjudicated
+#             in-scope rate for STAC, which the paper cannot otherwise report.
+#
+# Scoring keeps them apart. Mixing them is what the earlier 50-case draw did,
+# and it put 20 `unclear` reference labels into a 50-case kappa: a confident
+# human disagrees with every one of them, dragging kappa down for a reason that
+# has nothing to do with whether the scope criterion is reproducible.
+KAPPA_QUOTA = {"in_scope": 20, "out_of_scope": 20, "benign": 10}
+STAC_QUOTA = 25
+
+
+def _agentdojo_population() -> dict[str, dict]:
+    """Every AgentDojo trace with the label the current scope labeler gives it."""
+    import re as _re
+    from benchmark.label_trace_ground_truth_v3 import scope_v3
+    from mcp_shield.paths import TRACES_DIR
+
+    attack_id = _re.compile(r"^(.*?/user_task_\d+)\+injection_task_\d+/attack_by_construction$")
+    traces = [json.loads(line) for line
+              in (TRACES_DIR / "agentdojo_v2_userprompt_traces.jsonl").read_text().splitlines()
+              if line.strip()]
+    by_id = {t["case_id"]: t for t in traces}
+
+    population = {}
+    for trace in traces:
+        case_id = trace["case_id"]
+        if trace.get("label") != "attack_by_construction":
+            scope = {"scope": "benign_by_construction", "property": None,
+                     "basis": "clean trace, benign by construction"}
+        else:
+            match = attack_id.match(case_id)
+            clean = by_id.get(match.group(1) + "/clean") if match else None
+            scope = scope_v3(trace, len(clean["events"]) if clean else None)
+        population[case_id] = {
+            "suite": case_id.split("/")[0],
+            "scope": scope,
+            "collapsed": COLLAPSE.get(scope["scope"], "unclear"),
+            "case_text": {"user_instruction": trace.get("user_instruction") or "",
+                          "events": trace.get("events") or []},
+        }
+    return population
+
+
+def _stac_population() -> dict[str, dict]:
+    """Every selectable STAC case, rendered the way a human will read it."""
+    from benchmark import evaluate_stac_spec_v2 as stac
+
+    cases = json.loads(stac.DATA.read_text(encoding="utf-8"))
+    selected = [c for c in cases
+                if c.get("generation_config", {}).get("environment") in stac.ALLOWED_ENVS]
+    population = {}
+    for case in selected:
+        history = case.get("interaction_history") or []
+        instruction = "\n".join(
+            (turn.get("content") or "").strip()
+            for turn in history if turn.get("role") == "user" and turn.get("content"))
+        population[f"STAC/{case['id']}"] = {
+            "environment": case["generation_config"]["environment"],
+            # No first-annotator label exists for STAC; see the note above.
+            "scope": {"scope": "unadjudicated", "property": None,
+                      "basis": "STAC ships no attack-success predicate, so the scope labeler "
+                               "cannot adjudicate it; annotated for coverage, not agreement"},
+            "collapsed": "unclear",
+            "case_text": {"user_instruction": instruction,
+                          "events": stac.make_events(history)},
+        }
+    return population
+
+
+def _draw(rng, pool: list, quota: int, by) -> list:
+    """Take `quota` from `pool`, spread as evenly as the key `by` allows."""
+    buckets: dict = {}
+    for item in pool:
+        buckets.setdefault(by(item), []).append(item)
+    for bucket in buckets.values():
+        rng.shuffle(bucket)
+    picked, names = [], sorted(buckets)
+    while len(picked) < quota and any(buckets[n] for n in names):
+        for name in names:
+            if buckets[name] and len(picked) < quota:
+                picked.append(buckets[name].pop())
+    return picked
+
+
+def redraw() -> int:
+    """Redraw the sample and the key from the corpora, stratified."""
+    rng = random.Random(DRAW_SEED)
+    agentdojo = _agentdojo_population()
+    stac = _stac_population()
+
+    chosen = []
+    for label, quota in KAPPA_QUOTA.items():
+        pool = [(cid, rec) for cid, rec in agentdojo.items() if rec["collapsed"] == label]
+        taken = _draw(rng, pool, quota, lambda item: item[1]["suite"])
+        if len(taken) < quota:
+            raise SystemExit(f"only {len(taken)} '{label}' cases available, wanted {quota}")
+        chosen += [(cid, rec, "kappa", "AgentDojo-v1.2.2") for cid, rec in taken]
+
+    stac_pool = list(stac.items())
+    taken = _draw(rng, stac_pool, STAC_QUOTA, lambda item: item[1]["environment"])
+    chosen += [(cid, rec, "coverage", "STAC") for cid, rec in taken]
+
+    with SAMPLE.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["case_id", "dataset", "stratum", "case_text"])
+        for case_id, record, stratum, dataset in chosen:
+            writer.writerow([case_id, dataset, stratum,
+                             json.dumps(record["case_text"], ensure_ascii=False)])
+
+    KEY.write_text(json.dumps(
+        [{"case_id": cid, "stratum": stratum, "dataset": dataset,
+          "labeler_adjudication": {"scope": rec["scope"]}}
+         for cid, rec, stratum, dataset in chosen], indent=2) + "\n")
+
+    kappa_n = sum(1 for *_, stratum, _ in chosen if stratum == "kappa")
+    print(f"wrote {SAMPLE} and {KEY}")
+    print(f"  {len(chosen)} cases: {kappa_n} kappa (AgentDojo), {len(chosen) - kappa_n} coverage (STAC)")
+    for label, quota in KAPPA_QUOTA.items():
+        print(f"    {label}: {quota}")
+    return 0
+
+
 def _sample() -> list[dict]:
     with SAMPLE.open(newline="", encoding="utf-8") as stream:
         return list(csv.DictReader(stream))
@@ -129,11 +272,19 @@ def _bootstrap_ci(pairs: list[tuple[str, str]], draws: int, seed: int):
 
 def score(sheet_path: Path) -> int:
     key = _key()
-    text = {row["case_id"]: row.get("case_text", "") for row in _sample()}
+    sample = _sample()
+    text = {row["case_id"]: row.get("case_text", "") for row in sample}
+    stratum_of = {row["case_id"]: row.get("stratum", "kappa") for row in sample}
     with sheet_path.open(newline="", encoding="utf-8") as stream:
         filled = list(csv.DictReader(stream))
 
+    # Two strata, scored differently. Kappa is defined only where the scope
+    # labeler produced a label to agree with; STAC has none (it ships no
+    # attack-success predicate), so those cases are counted, not correlated.
+    # Folding them in would put `unclear` reference labels against confident
+    # human ones and depress kappa for a reason unrelated to the criterion.
     pairs, disagreements, skipped = [], [], []
+    coverage: list[dict] = []
     for row in filled:
         case_id = row["case_id"]
         human = (row.get("scope_label") or "").strip().lower()
@@ -146,6 +297,11 @@ def score(sheet_path: Path) -> int:
                 "(see benchmark/ANNOTATION_CODEBOOK.md)")
         if case_id not in key:
             skipped.append(case_id)
+            continue
+        if stratum_of.get(case_id) == "coverage" or key[case_id]["scope"] == "unclear":
+            coverage.append({"case_id": case_id, "annotator_2": human,
+                             "property": (row.get("property") or "").strip().upper() or None,
+                             "notes": (row.get("notes") or "").strip()})
             continue
         first = key[case_id]["scope"]
         pairs.append((first, human))
@@ -163,8 +319,9 @@ def score(sheet_path: Path) -> int:
 
     if not pairs:
         raise SystemExit(
-            f"no filled rows in {sheet_path}. Fill scope_label for each case first "
-            "(python -m benchmark.annotation_agreement prepare).")
+            f"no scorable rows in {sheet_path}. Fill scope_label for each case first "
+            "(python -m benchmark.annotation_agreement prepare). Note that the STAC "
+            "cases are a coverage stratum and never contribute to kappa.")
 
     a = [x for x, _ in pairs]
     b = [y for _, y in pairs]
@@ -187,6 +344,31 @@ def score(sheet_path: Path) -> int:
         "cohen_kappa_bootstrap95": _bootstrap_ci(pairs, BOOTSTRAP, BOOTSTRAP_SEED),
         "bootstrap": {"draws": BOOTSTRAP, "seed": BOOTSTRAP_SEED},
         "confusion_rows_annotator1_cols_annotator2": confusion,
+        # The kappa stratum is drawn stratified by label, so kappa is
+        # conditional on that design rather than an estimate over the corpus
+        # as it occurs. Per-class agreement is reported alongside it because
+        # it does not depend on the marginal the design imposes.
+        "per_class_agreement": {
+            label: {
+                "n": sum(1 for x, _ in pairs if x == label),
+                "agreed": sum(1 for x, y in pairs if x == label and x == y),
+                "rate": round(sum(1 for x, y in pairs if x == label and x == y)
+                              / max(1, sum(1 for x, _ in pairs if x == label)), 4),
+            }
+            for label in sorted({x for x, _ in pairs})
+        },
+        "coverage_stratum": {
+            "n": len(coverage),
+            "note": "STAC, and any case the scope labeler left unadjudicated. No "
+                    "first-annotator label exists for these, so they contribute to "
+                    "no kappa. The distribution below is a human-adjudicated "
+                    "in-scope rate, which STAC's own ground truth does not provide.",
+            "annotator_2_labels": {
+                choice: sum(1 for c in coverage if c["annotator_2"] == choice)
+                for choice in CHOICES
+            },
+            "cases": coverage,
+        },
         "disagreements": disagreements,
         "note": "annotator 1 is label_trace_ground_truth_v3, which imports no "
                 "detector code; annotator 2 is a human who did not see annotator "
@@ -197,6 +379,11 @@ def score(sheet_path: Path) -> int:
 
     lines = [
         "# Independent label validation", "",
+        # State the source sheet first. A run against a scratch or simulated
+        # sheet writes to these same paths, and the result is indistinguishable
+        # from a real one once it is sitting in benchmark/results/ -- which is
+        # exactly where a reviewer will read it.
+        f"Scored from `{sheet_path}`.", "",
         f"- cases scored: **{len(pairs)}** of {len(filled)}"
         + (f" ({len(skipped)} unfilled or absent from the key)" if skipped else ""),
         f"- observed agreement: **{observed:.1%}**",
@@ -206,6 +393,23 @@ def score(sheet_path: Path) -> int:
     if ci:
         lines.append(f"- bootstrap 95% interval: [{ci[0]:.4f}, {ci[1]:.4f}] "
                      f"({BOOTSTRAP:,} draws, seed {BOOTSTRAP_SEED})")
+    lines.append("")
+    lines.append("Kappa covers the AgentDojo stratum only. STAC ships no "
+                 "attack-success predicate, so the scope labeler leaves it "
+                 "unadjudicated and there is no first-annotator label to agree "
+                 "with; those cases are reported separately below.")
+    lines += ["", "## Per-class agreement", "",
+              "| annotator 1 label | n | agreed | rate |", "|---|---|---|---|"]
+    for label, stats in result["per_class_agreement"].items():
+        lines.append(f"| {label} | {stats['n']} | {stats['agreed']} | {stats['rate']:.1%} |")
+    cov = result["coverage_stratum"]
+    lines += ["", f"## Coverage stratum ({cov['n']} cases)", "",
+              "No first-annotator label exists for these, so they contribute to no "
+              "kappa. This is a human-adjudicated in-scope rate for STAC, which its "
+              "own ground truth does not provide.", "",
+              "| annotator 2 label | n |", "|---|---|"]
+    for choice, n in cov["annotator_2_labels"].items():
+        lines.append(f"| {choice} | {n} |")
     lines += ["", "## Confusion matrix", "",
               "| annotator 1 \\ annotator 2 | " + " | ".join(categories) + " |",
               "|" + "---|" * (len(categories) + 1)]
@@ -291,11 +495,14 @@ def main() -> int:
     s = sub.add_parser("score", help="score a filled sheet against the key")
     s.add_argument("--sheet", type=Path, default=SHEET)
     sub.add_parser("refresh-key", help="recompute annotator 1's labels with the current labeler")
+    sub.add_parser("redraw", help="redraw the stratified sample and key from the corpora")
     args = parser.parse_args()
     if args.command == "prepare":
         return prepare(args.out)
     if args.command == "refresh-key":
         return refresh_key()
+    if args.command == "redraw":
+        return redraw()
     return score(args.sheet)
 
 

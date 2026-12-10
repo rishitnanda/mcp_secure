@@ -2,8 +2,9 @@
   "name": "scope-label-annotation",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "Second-annotator instrument for scope-label validation",
   "dependencies": {
-    "@vercel/blob": "^0.27.0"
+    "@vercel/blob": "^2.9.0"
   }
 }

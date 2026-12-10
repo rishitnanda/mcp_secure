@@ -13,6 +13,9 @@ venv/
 env/
 ENV/
 .env
+.env.local
+.env.*.local
+annotator-web/.env*
 
 # ----------------------------------------------------------- Tool caches --
 .pytest_cache/

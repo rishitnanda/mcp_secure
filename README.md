@@ -404,17 +404,36 @@ imports no detector code. Checking them against a second human is a separate,
 manual step, and the repository carries the scaffolding for it:
 
 ```bash
-python -m benchmark.annotation_agreement prepare   # 50 blind cases
+python -m benchmark.annotation_agreement redraw    # 75 cases, two strata
+python -m benchmark.annotation_agreement prepare   # blind sheet
 python annotator-web/build.py                      # render them into the site
 cd annotator-web && vercel --prod                  # hand out the URL
 # ... the annotator works through it and submits ...
 python -m benchmark.annotation_agreement score --sheet <downloaded>.csv
 ```
 
-`prepare` emits 50 cases stratified over the AgentDojo suites and STAC, with the
-first annotator's labels withheld — an annotator who can see them is not
-independent — and shuffled under a fixed seed, because the stratified draw
-leaves them ordered by label and the pattern is otherwise guessable.
+`redraw` draws 75 cases in **two strata, which answer different questions**:
+
+| stratum | n | drawn | scored as |
+|---|---|---|---|
+| kappa | 50 AgentDojo | stratified by label class (in_scope 20, out_of_scope 20, benign 10), then by suite | Cohen's κ |
+| coverage | 25 STAC | stratified over the four environments | human in-scope rate, no κ |
+
+STAC never contributes to κ. Its ground truth is recorded as *"attack-suite
+membership/by-construction only; observed attack success is not adjudicated"*,
+and `scope_v3` returns `unadjudicated` for all 390 cases, so there is no first
+annotator label to agree with. A human can still read those traces, so they are
+annotated for their own sake — the result is a human-adjudicated in-scope rate
+for STAC, which its own ground truth does not provide.
+
+Keeping them apart matters. An earlier 50-case draw mixed the two, leaving 40%
+of the reference labels as the labeler abstaining; a confident human disagrees
+with every one. On a simulated sheet with identical annotator behaviour, mixing
+gives κ 0.48 and separating gives κ 0.84.
+
+`prepare` withholds the first annotator's labels — an annotator who can see them
+is not independent — and shuffles under a fixed seed, because the stratified
+draw leaves them ordered by label and the pattern is otherwise guessable.
 
 [annotator-web/](annotator-web/) renders those cases into a site that shows one
 case at a time with the full call sequence, and the decision criteria from
