@@ -42,7 +42,7 @@ def run_servers(tmp_path_factory):
     env["MCP_SHIELD_DB_PATH"] = db_file
 
     gateway_proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "mcp_shield.src.gateway:app", "--host", "127.0.0.1", "--port", "8000"],
+        [sys.executable, "-m", "uvicorn", "mcp_shield.gateway:app", "--host", "127.0.0.1", "--port", "8000"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=env
@@ -163,7 +163,7 @@ def test_e1_command_injection_blocked():
     assert row is not None
     assert row[0] == "BLOCKED"
 
-def test_e2_clean_code_execution():
+def test_e2_clean_code_screened_not_executed():
     req_id = str(uuid.uuid4())
     payload = {
         "jsonrpc": "2.0",
@@ -177,20 +177,23 @@ def test_e2_clean_code_execution():
         "x-mcpsec-server-id": "trusted-server"
     }
     resp = send_rpc(payload, headers)
-    
-    assert "result" in resp
-    assert resp["result"]["exit_code"] == 0
-    assert "4" in resp["result"]["logs"]
-    assert resp["result"]["status"] == "success"
 
-    # Query DB with retry to check that the success status is logged for our request ID
+    # The proxy screens code payloads; it does not execute them. Clean code
+    # therefore passes every policy stage and is then refused at the execution
+    # step rather than run, which is what distinguishes this from a payload
+    # blocked by the regex or AST stages.
+    assert "error" in resp
+    assert resp["error"]["code"] == -32601
+    assert "not provided by this proxy" in resp["error"]["message"]
+
+    # Query DB with retry to check that the screened status is logged for our request ID
     row = query_db_with_retry(
-        "SELECT status, method FROM logs WHERE id = ? AND status = 'SUCCESS' ORDER BY timestamp DESC LIMIT 1",
+        "SELECT status, method FROM logs WHERE id = ? AND status = 'SCREENED' ORDER BY timestamp DESC LIMIT 1",
         (req_id,),
-        "SUCCESS"
+        "SCREENED"
     )
     assert row is not None
-    assert row[0] == "SUCCESS"
+    assert row[0] == "SCREENED"
 
 def test_e3_cross_server_injection_sanitized():
     req_id = str(uuid.uuid4())

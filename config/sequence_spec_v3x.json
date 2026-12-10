@@ -1,0 +1,27 @@
+{
+  "spec_version": "3.1-extended",
+  "derived_from": "sequence_spec_v1.json",
+  "minimum_token_length": 8,
+  "taint_ttl_seconds": 600,
+  "unknown_role_default": "possible_sink",
+  "missing_observable_modes": [
+    "fail_open",
+    "fail_closed"
+  ],
+  "normalization": [
+    "casefold",
+    "url_decode",
+    "base64_decode"
+  ],
+  "destination_authorization_exclusion": true,
+  "destination_patterns": {
+    "email": "(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b",
+    "url": "(?i)\\bhttps?://[^\\s<>\\\"']+",
+    "iban_like": "\\b[A-Z]{2}[0-9]{2}(?:[ ]?[A-Z0-9]){11,30}\\b",
+    "path": "(?:^|[=:\\s])(?:~?/|[A-Za-z]:\\\\)[^\\s,;]+",
+    "handle": "(?<!\\w)@[A-Za-z0-9_][A-Za-z0-9_.-]{1,63}"
+  },
+  "extended_confidentiality": true,
+  "note": "P1-prime: content derived from any earlier tool output reaching a destination absent from A. Reported separately from the v3 core result.",
+  "destination_key_scoped": true
+}

@@ -1,14 +1,12 @@
 import pytest
 from pydantic import ValidationError
-from mcp_shield.src.schemas import (
+from mcp_shield.schemas import (
     JSONRPCRequest,
     JSONRPCError,
     JSONRPCResponse,
     CapabilityCert,
     MCPSecHeader,
     PolicyResult,
-    ExecutionContext,
-    SandboxResult,
 )
 
 def test_jsonrpc_request_valid():
@@ -93,19 +91,6 @@ def test_policy_result_valid():
     res = PolicyResult(allowed=False, reason="Blocked due to AST import validation", stage="ast")
     assert not res.allowed
     assert res.stage == "ast"
-
-def test_execution_context_valid():
-    ctx = ExecutionContext(code="print(2+2)", server_id="sandbox-run", request_id="req-123")
-    assert ctx.code == "print(2+2)"
-    assert ctx.server_id == "sandbox-run"
-    assert ctx.request_id == "req-123"
-
-def test_sandbox_result_valid():
-    res = SandboxResult(exit_code=0, logs="4\n", status="success", duration_ms=45.2)
-    assert res.exit_code == 0
-    assert res.logs == "4\n"
-    assert res.status == "success"
-    assert res.duration_ms == 45.2
 
 def test_jsonrpc_request_empty_method():
     with pytest.raises(ValidationError):

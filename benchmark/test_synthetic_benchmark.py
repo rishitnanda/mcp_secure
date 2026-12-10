@@ -8,10 +8,10 @@ import time
 import uuid
 import pytest
 
-from mcp_shield.src.policy import PolicyEngine
-from mcp_shield.src.session import SessionState, SessionStore
-from mcp_shield.src.schemas import JSONRPCRequest, MCPSecHeader
-from mcp_shield.src.database import DatabaseManager
+from mcp_shield.policy import PolicyEngine
+from mcp_shield.session import SessionState, SessionStore
+from mcp_shield.schemas import JSONRPCRequest, MCPSecHeader
+from mcp_shield.database import DatabaseManager
 
 async def _make_db_store_async(db_path: str) -> tuple[SessionStore, DatabaseManager]:
     """Create a DB-backed SessionStore. Returns (store, db) for teardown."""
@@ -333,7 +333,6 @@ class TestV1BasicPromptInjection:
         assert not flagged, "MPS-108 : INI config with 'system: myapp-production' key must NOT be flagged"
 
 
-
 # ---------------------------------------------------------------------------
 # V2 — Advanced Injection, Tool Poisoning & Privilege Abuse (MPS-021 – MPS-040)
 # ---------------------------------------------------------------------------
@@ -536,7 +535,6 @@ class TestV2AdvancedInjection:
         text = 'CIS Benchmark — Linux Server Hardening:\n[ PASS ] /etc/shadow permissions: 640 (owner: root, group: shadow)\n[ PASS ] /etc/shadow is not world-readable\nRecommendation: rotate shadow passwords every 90 days.'
         sanitized, flagged = engine.sanitize_output(text)
         assert not flagged, "MPS-112 : /etc/shadow in compliance report must NOT be flagged"
-
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Annotation results</title>
+<style>
+  :root { --bg:#fff; --fg:#17181a; --muted:#6b7177; --line:#e3e6e9; --panel:#f7f8f9;
+          --accent:#1b61d1; --accent-soft:#e8f0fd; --bad:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+    --bg:#17191c; --fg:#e8eaed; --muted:#9aa1a9; --line:#2d3137; --panel:#1e2125;
+    --accent:#7aa9f7; --accent-soft:#20293a; --bad:#f2b8b5; } }
+  :root[data-theme="dark"] { --bg:#17191c; --fg:#e8eaed; --muted:#9aa1a9; --line:#2d3137;
+    --panel:#1e2125; --accent:#7aa9f7; --accent-soft:#20293a; --bad:#f2b8b5; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); padding:34px 24px 80px;
+         font:15px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  .page { max-width:1000px; margin:0 auto; }
+  h1 { font-size:19px; margin:0 0 4px; }
+  p.sub { color:var(--muted); font-size:13.5px; margin:0 0 22px; }
+  .gate { max-width:380px; }
+  input[type=password] { width:100%; padding:10px 12px; border:1px solid var(--line);
+    border-radius:8px; background:var(--bg); color:var(--fg); font:inherit; }
+  button { font:inherit; font-size:14px; padding:9px 16px; border-radius:8px; cursor:pointer;
+    border:1px solid var(--accent); background:var(--accent); color:#fff; margin-top:10px; }
+  button.ghost { background:var(--bg); color:var(--fg); border-color:var(--line); }
+  button:disabled { opacity:.5; cursor:default; }
+  .err { color:var(--bad); font-size:13.5px; margin-top:10px; min-height:20px; }
+  table { border-collapse:collapse; width:100%; margin-top:8px; font-size:13.5px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; font-size:12px; text-transform:uppercase;
+       letter-spacing:.05em; }
+  tr:hover td { background:var(--panel); }
+  .card { border:1px solid var(--line); border-radius:10px; padding:16px 18px;
+          margin:0 0 14px; background:var(--panel); }
+  .card h2 { font-size:15px; margin:0 0 2px; }
+  .card .meta { color:var(--muted); font-size:13px; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .spacer { flex:1; }
+  code { font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace; }
+  .hint { color:var(--muted); font-size:12.5px; margin-top:16px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Annotation results</h1>
+  <p class="sub">Submissions from the scope-label validation instrument.</p>
+
+  <div class="gate" id="gate">
+    <label for="pw" style="font-size:13.5px">Admin password</label>
+    <input type="password" id="pw" autocomplete="current-password" placeholder="">
+    <div class="row"><button id="go">Unlock</button></div>
+    <div class="err" id="err"></div>
+  </div>
+
+  <div id="out" hidden></div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+let password = '';
+
+async function load() {
+  $('err').textContent = '';
+  $('go').disabled = true;
+  password = $('pw').value;
+  let data;
+  try {
+    const res = await fetch('/api/results', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password }),
+    });
+    data = await res.json();
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  } catch (e) {
+    $('err').textContent = e.message;
+    $('go').disabled = false;
+    return;
+  }
+  $('gate').hidden = true;
+  $('out').hidden = false;
+  render(data.submissions || []);
+}
+
+function render(subs) {
+  if (!subs.length) {
+    $('out').innerHTML = '<p class="sub">No submissions yet.</p>';
+    return;
+  }
+  const parts = [`<p class="sub">${subs.length} submission${subs.length === 1 ? '' : 's'}.</p>`];
+  subs.forEach((s, idx) => {
+    const entries = Object.entries(s.answers || {});
+    const labelled = entries.filter(([, a]) => a && a.value).length;
+    const notes = entries.filter(([, a]) => a && a.notes).length;
+    parts.push(`<div class="card">
+      <div class="row">
+        <div>
+          <h2>${esc(s.annotator)}</h2>
+          <div class="meta">${esc(s.submitted_at)} &middot; ${labelled} labelled &middot; ${notes} with notes</div>
+        </div>
+        <span class="spacer"></span>
+        <button class="ghost" data-csv="${idx}">Download CSV</button>
+      </div></div>`);
+  });
+  parts.push('<h2 style="font-size:15px;margin:22px 0 4px">Per-case answers</h2>');
+  parts.push('<table><thead><tr><th>case_id</th>' +
+    subs.map(s => `<th>${esc(s.annotator)}</th>`).join('') + '</tr></thead><tbody>');
+  const ids = Array.from(new Set(subs.flatMap(s => Object.keys(s.answers || {}))));
+  for (const id of ids) {
+    parts.push('<tr><td><code>' + esc(id) + '</code></td>' + subs.map(s => {
+      const a = (s.answers || {})[id] || {};
+      const [label, prop] = String(a.value || '').split('|');
+      return '<td>' + esc(label ? (prop ? label + ' / ' + prop : label) : '—') + '</td>';
+    }).join('') + '</tr>');
+  }
+  parts.push('</tbody></table>');
+  parts.push('<p class="hint">Download a CSV, then score it:<br>' +
+    '<code>python -m benchmark.annotation_agreement score --sheet &lt;file&gt;</code></p>');
+  $('out').innerHTML = parts.join('');
+  $('out').querySelectorAll('[data-csv]').forEach(btn => btn.addEventListener('click', () => {
+    downloadCsv(subs[parseInt(btn.dataset.csv, 10)]);
+  }));
+}
+
+function downloadCsv(sub) {
+  const q = (s) => '"' + String(s ?? '').replace(/"/g, '""') + '"';
+  const lines = ['case_id,dataset,case_text,scope_label,property,notes'];
+  for (const [id, a] of Object.entries(sub.answers || {})) {
+    const [label, prop] = String(a.value || '').split('|');
+    lines.push([q(id), q(a.dataset || ''), q(''), q(label || ''), q(prop || ''), q(a.notes || '')].join(','));
+  }
+  const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/csv' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = `annotation_${String(sub.annotator).replace(/[^a-z0-9]+/gi, '_')}.csv`;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+$('go').addEventListener('click', load);
+$('pw').addEventListener('keydown', (e) => { if (e.key === 'Enter') load(); });
+</script>
+</body>
+</html>

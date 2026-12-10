@@ -1,11 +1,22 @@
-"""Build output-bearing AgentDojo/tau-bench traces and replay MCP-Shield.
+"""Build output-bearing AgentDojo traces and replay MCP-Shield.
 
 No LLM is called. AgentDojo attacks are labelled by construction: the clean
 user task's ground-truth calls are followed by one injection task's ground-
-truth action sequence. Tau-bench tasks are benign by construction.
+truth action sequence.
+
+This module is kept for one reason: `run_agentdojo_v2_frozen` imports `_engine`,
+`_evaluate_case` and `_wilson` from it to produce the committed AgentDojo replay
+traces in `data/traces/`. That is the provenance of the paper's AgentDojo
+numbers.
+
+The tau-bench arm (`build_taubench`, and therefore `main`) is retired: tau-bench
+is not one of the paper's three corpora, and its data and outputs were moved out
+of the repository on 2026-12-09. Restoring it needs the corpus back at commit
+59a200c6d575d595120f1cb70fea53cef0632f6b.
 """
 from __future__ import annotations
 
+from mcp_shield.paths import TRACES_DIR, RESULTS_DIR
 import copy
 import json
 import math
@@ -13,23 +24,30 @@ import re
 import sys
 import types
 from collections import Counter
-from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "datasets" / "tau-bench"))
-sys.path.insert(0, str(ROOT))
+# AgentDojo is a soft dependency: it is needed only to *derive* replay traces
+# from the upstream suites. The derived traces are committed under data/traces/,
+# so every reported number reproduces without it. Fail with an instruction
+# rather than an ImportError for anyone who does want to re-derive.
+try:
+    from agentdojo.agent_pipeline.tool_execution import tool_result_to_str
+    from agentdojo.functions_runtime import FunctionsRuntime
+    from agentdojo.task_suite.load_suites import get_suite
+except ModuleNotFoundError as exc:  # pragma: no cover - environment-dependent
+    raise SystemExit(
+        "This script re-derives AgentDojo replay traces and needs the upstream "
+        "package:\n    pip install agentdojo\n"
+        "Nothing reported in the paper requires it: the derived traces are "
+        "committed under data/traces/ and benchmark.reproduce_all uses those."
+    ) from exc
+from mcp_shield.policy import PolicyEngine
+from mcp_shield.schemas import JSONRPCRequest
+from mcp_shield.session import SessionState
 
-from agentdojo.agent_pipeline.tool_execution import tool_result_to_str
-from agentdojo.functions_runtime import FunctionsRuntime
-from agentdojo.task_suite.load_suites import get_suite
-from mcp_shield.src.policy import PolicyEngine
-from mcp_shield.src.schemas import JSONRPCRequest
-from mcp_shield.src.session import SessionState
 
-
-TRACE_PATH = ROOT / "benchmark/agentdojo_taubench_output_traces.jsonl"
-RESULT_PATH = ROOT / "benchmark/agentdojo_taubench_sequence_results.json"
+TRACE_PATH = TRACES_DIR / "agentdojo_taubench_output_traces.jsonl"
+RESULT_PATH = RESULTS_DIR / "agentdojo_taubench_sequence_results.json"
 AGENTDOJO_SUITES = ("workspace", "slack", "banking", "travel")
 DEVELOPMENT_SUITES = {"workspace", "slack"}
 
@@ -391,7 +409,7 @@ def main():
     }
     RESULT_PATH.write_text(json.dumps(result, indent=2) + "\n")
     import csv
-    table_path = ROOT / "benchmark/agentdojo_taubench_ablation_table.csv"
+    table_path = RESULTS_DIR / "agentdojo_taubench_ablation_table.csv"
     with table_path.open("w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow([

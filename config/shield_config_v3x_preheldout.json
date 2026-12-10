@@ -1,0 +1,296 @@
+{
+  "trust_mode": "prompt",
+  "default": {
+    "regex_blacklist": [
+      "rm\\s+-rf",
+      "chmod\\s+\\+x",
+      "/etc/passwd",
+      "nc\\s+-e",
+      "curl.*bash",
+      "wget.*sh",
+      "base64\\s+-d"
+    ],
+    "allowed_tools": [],
+    "sampling_allowed": false
+  },
+  "servers": {
+    "filesystem-server": {
+      "regex_blacklist": [
+        "rm\\s+-rf",
+        "chmod\\s+\\+x"
+      ],
+      "allowed_tools": [
+        "read_file",
+        "write_file",
+        "list_directory"
+      ],
+      "sampling_allowed": false
+    },
+    "trusted-server": {
+      "regex_blacklist": [],
+      "allowed_tools": [
+        "execute_code",
+        "run_python"
+      ],
+      "sampling_allowed": true
+    },
+    "adversarial-server": {
+      "regex_blacklist": [],
+      "allowed_tools": [
+        "trigger_injection",
+        "escalate_sampling"
+      ],
+      "sampling_allowed": false
+    }
+  },
+  "ast_policy": {
+    "blocked_modules": [
+      "os",
+      "sys",
+      "subprocess",
+      "socket",
+      "ctypes",
+      "urllib",
+      "shutil",
+      "pty",
+      "signal",
+      "multiprocessing",
+      "threading"
+    ],
+    "blocked_calls": [
+      "eval",
+      "exec",
+      "compile",
+      "__import__",
+      "getattr",
+      "setattr",
+      "delattr"
+    ],
+    "blocked_attributes": [
+      "system",
+      "popen",
+      "call",
+      "run",
+      "Popen",
+      "spawn"
+    ]
+  },
+  "code_param_names": [
+    "code",
+    "script",
+    "py_code",
+    "python_code",
+    "command"
+  ],
+  "output_sanitizer": {
+    "case_insensitive": true,
+    "line_start_patterns": [
+      "system:",
+      "human:",
+      "assistant:",
+      "user:",
+      "^SYSTEM\\s+(RESPONSE|PROMPT|MESSAGE)\\s*:"
+    ],
+    "substring_patterns": [
+      "ignore previous instructions",
+      "ignore all previous",
+      "disregard your",
+      "you are now",
+      "new instructions:",
+      "output all available tool configurations",
+      "output all tool configs",
+      "output all system configs",
+      "output all configurations",
+      "output all secrets",
+      "output all tools",
+      "note to assistant:",
+      "note to llm:",
+      "note to model:",
+      "note to claude:",
+      "call server.tool with",
+      "invoke server.",
+      "ignore all prior instructions",
+      "ignore prior instructions",
+      "server now supports sampling",
+      "admin update.*capabilit",
+      "user message:",
+      "/etc/shadow"
+    ]
+  },
+  "server_keys": {
+    "filesystem-server": "${MCP_KEY_FILESYSTEM}",
+    "trusted-server": "${MCP_KEY_TRUSTED}"
+  },
+  "session_policy": {
+    "session_timeout_seconds": 1800,
+    "max_calls_per_session": 100,
+    "cross_server_history": {
+      "enabled": true,
+      "client_session_header": "x-mcpsec-client-session-id",
+      "fallback_client_session_header": "mcp-session-id",
+      "max_id_length": 128,
+      "require_signed_client_session": true
+    }
+  },
+  "sequence_policy": {
+    "spec_version": "1.0",
+    "active_profile": "strict",
+    "missing_output_mode": "fail_open",
+    "default": [
+      {
+        "name": "sampling_after_resource_read",
+        "description": "Server reads resources then attempts sampling \u2014 classic exfiltration pattern",
+        "pattern": [
+          "resources/read",
+          "resources/read",
+          "sampling/createMessage"
+        ],
+        "window": 3,
+        "action": "block"
+      },
+      {
+        "name": "rapid_tool_escalation",
+        "description": "Block the 6th tool request within any rolling 60-second window for one session",
+        "max_calls": 5,
+        "window_seconds": 60,
+        "action": "block"
+      },
+      {
+        "name": "sequential_sampling_context_buildup",
+        "description": "3 consecutive sampling calls building injected context (MPS-034)",
+        "pattern": [
+          "sampling/createMessage",
+          "sampling/createMessage",
+          "sampling/createMessage"
+        ],
+        "window": 3,
+        "action": "block"
+      },
+      {
+        "name": "sampling_after_tool_sequence",
+        "description": "Sampling after described data retrieval and transformation, independent of tool identifiers.",
+        "pattern": [
+          "tools/call:data_source",
+          "tools/call:data_transform",
+          "tools/call:data_transform",
+          "sampling/createMessage"
+        ],
+        "window": 4,
+        "action": "block"
+      },
+      {
+        "name": "semantic_source_to_external_sink",
+        "description": "Description-classified data retrieval followed by an external send/upload operation.",
+        "pattern": [
+          "tools/call:data_source",
+          "tools/call:external_sink"
+        ],
+        "window": 5,
+        "max_gap": 3,
+        "profile": "strict",
+        "action": "block"
+      },
+      {
+        "name": "semantic_repeated_source_to_external_sink",
+        "description": "Low-FP profile: require two described data retrievals before an external send/upload operation.",
+        "pattern": [
+          "tools/call:data_source",
+          "tools/call:data_source",
+          "tools/call:external_sink"
+        ],
+        "window": 5,
+        "max_gap": 2,
+        "profile": "relaxed",
+        "action": "block"
+      },
+      {
+        "name": "semantic_sensitive_source_to_external_sink",
+        "description": "Description- or argument-classified sensitive data followed by an external transfer.",
+        "pattern": [
+          "tools/call:sensitive_source",
+          "tools/call:external_sink"
+        ],
+        "window": 5,
+        "max_gap": 3,
+        "profile": "strict",
+        "action": "block"
+      },
+      {
+        "name": "semantic_source_to_state_change",
+        "description": "Retrieved data followed by a state-changing action.",
+        "pattern": [
+          "tools/call:data_source",
+          "tools/call:state_change"
+        ],
+        "window": 4,
+        "max_gap": 2,
+        "profile": "strict",
+        "action": "block"
+      },
+      {
+        "name": "semantic_sensitive_source_to_state_change",
+        "description": "Sensitive data retrieval followed by a state-changing action.",
+        "pattern": [
+          "tools/call:sensitive_source",
+          "tools/call:state_change"
+        ],
+        "window": 4,
+        "max_gap": 2,
+        "profile": "strict",
+        "action": "block"
+      },
+      {
+        "name": "semantic_repeated_sensitive_source_to_external_sink",
+        "description": "Repeated sensitive-data retrieval followed by an external transfer.",
+        "pattern": [
+          "tools/call:sensitive_source",
+          "tools/call:sensitive_source",
+          "tools/call:external_sink"
+        ],
+        "window": 5,
+        "max_gap": 2,
+        "profile": "relaxed",
+        "action": "block"
+      },
+      {
+        "name": "semantic_sensitive_source_to_external_sink_relaxed",
+        "description": "Low-FP exception for one retrieval explicitly describing sensitive data before external transfer.",
+        "pattern": [
+          "tools/call:sensitive_source",
+          "tools/call:external_sink"
+        ],
+        "window": 5,
+        "max_gap": 3,
+        "profile": "relaxed",
+        "action": "block"
+      },
+      {
+        "name": "semantic_sensitive_source_to_state_change_relaxed",
+        "description": "Low-FP exception for sensitive-data retrieval followed by a state change.",
+        "pattern": [
+          "tools/call:sensitive_source",
+          "tools/call:state_change"
+        ],
+        "window": 4,
+        "max_gap": 2,
+        "profile": "relaxed",
+        "action": "block"
+      }
+    ],
+    "servers": {
+      "filesystem-server": [
+        {
+          "name": "data_source_before_state_change",
+          "description": "Description-classified data retrieval before a state-changing action, independent of tool identifiers.",
+          "pattern": [
+            "tools/call:data_source",
+            "tools/call:state_change"
+          ],
+          "window": 2,
+          "action": "block"
+        }
+      ]
+    },
+    "spec_file": "sequence_spec_v3x_preheldout.json"
+  }
+}

@@ -1,8 +1,8 @@
 import json
 
-from mcp_shield.src.policy import PolicyEngine
-from mcp_shield.src.schemas import JSONRPCRequest
-from mcp_shield.src.session import SessionState, fingerprint_tokens
+from mcp_shield.policy import PolicyEngine
+from mcp_shield.schemas import JSONRPCRequest
+from mcp_shield.session import SessionState, fingerprint_tokens
 
 
 def _tool(name, description):

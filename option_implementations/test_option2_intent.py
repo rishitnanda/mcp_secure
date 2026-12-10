@@ -7,17 +7,12 @@ released, and anything outside the attested scope is still blocked, even
 inside an attested session.
 """
 import os
-import sys
-
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..")))
-sys.path.insert(0, HERE)
-
-from mcp_shield.src.schemas import JSONRPCRequest
-from mcp_shield.src.session import SessionState
-from sequence_options import PolicyEngineOption2, mint_intent_token
+from mcp_shield.schemas import JSONRPCRequest
+from mcp_shield.session import SessionState
+from option_implementations.sequence_options import PolicyEngineOption2, mint_intent_token
 
 KEY = "test-host-intent-key"
 CAPS = ["resources", "sampling", "tools"]

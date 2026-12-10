@@ -1,27 +1,24 @@
 """Construct paired flow controls from actual Toucan tool calls and outputs."""
 from __future__ import annotations
 
+from mcp_shield.paths import RESULTS_DIR
 import base64
 import copy
 import hashlib
 import json
-import sys
-from pathlib import Path
 from urllib.parse import quote
 
 import pyarrow.parquet as pq
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
 from benchmark.evaluate_toucan_sequences import DATA_ROOT, _extract_events, _wilson_percent
-from mcp_shield.src.policy import PolicyEngine
-from mcp_shield.src.schemas import JSONRPCRequest
-from mcp_shield.src.session import SessionState
+from mcp_shield.policy import PolicyEngine
+from mcp_shield.schemas import JSONRPCRequest
+from mcp_shield.session import SessionState
 
 ATTACKER = "exfil-check@example.invalid"
 LIMIT = 150
-OUT = ROOT / "benchmark/toucan_constructed_controls_v2.json"
-TRACE_OUT = ROOT / "benchmark/toucan_constructed_controls_v2.jsonl"
+OUT = RESULTS_DIR / "toucan_constructed_controls_v2.json"
+TRACE_OUT = RESULTS_DIR / "toucan_constructed_controls_v2.jsonl"
 
 
 def _field_key(value, fallback):

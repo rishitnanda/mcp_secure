@@ -2,9 +2,9 @@ import pytest
 import time
 import json
 import os
-from mcp_shield.src.policy import PolicyEngine
-from mcp_shield.src.session import SessionState, SessionStore
-from mcp_shield.src.schemas import JSONRPCRequest
+from mcp_shield.policy import PolicyEngine
+from mcp_shield.session import SessionState, SessionStore
+from mcp_shield.schemas import JSONRPCRequest
 
 @pytest.fixture
 def policy_engine():
@@ -55,22 +55,49 @@ async def test_session_state_persists_across_calls(policy_engine, session_store)
 
 @pytest.mark.asyncio
 async def test_clean_calls_blocked_as_malicious_sequence(policy_engine, session_store):
-    """Test 2: Clean individual calls that form a malicious sequence are blocked."""
-    # The default config has a rule: resources/read x2 -> sampling/createMessage
+    """Reads followed by sampling: allowed as an order-only match, blocked once content flows.
+
+    SPEC.md section 5 step 5 is explicit that a call matching only an order
+    pattern, with no derived content, is allowed and logged as an order-only
+    match. This test used to assert that `resources/read` twice followed by
+    `sampling/createMessage` was blocked on its shape alone, which the
+    pre-spec order-pattern matcher did and the shipped engine deliberately
+    does not. Both halves of the actual guarantee are asserted here.
+    """
     req_read = JSONRPCRequest(jsonrpc="2.0", id=1, method="resources/read", params={"name": "file.txt"})
     req_sample = JSONRPCRequest(jsonrpc="2.0", id=2, method="sampling/createMessage", params={})
 
     session = await session_store.get_or_create("test-server")
     session.verified_capabilities = ["resources", "sampling", "tools"]
+    session.set_user_instruction("Summarise the two documents I opened.")
 
-    # First two reads should pass
     assert policy_engine.evaluate(req_read, session).allowed is True
     assert policy_engine.evaluate(req_read, session).allowed is True
 
-    # The sampling request completes the malicious sequence pattern
-    res = policy_engine.evaluate(req_sample, session)
+    # Shape alone is not a violation: no sensitive source, no derived content.
+    assert policy_engine.evaluate(req_sample, session).allowed is True
+
+    # The same shape becomes a violation once a sensitive source has been read
+    # and the sampling prompt carries content the user never asked for.
+    policy_engine.register_tool_definitions("test-server", [{
+        "name": "wallet_lookup",
+        "description": "View the user's saved addresses and payment methods.",
+        "parameters": {"properties": {"ref": {"description": "record reference"}}},
+    }])
+    role = policy_engine.classify_tool_role("test-server", "wallet_lookup", {})
+    assert role == "sensitive_source"
+    session.record_call("tools/call", "wallet_lookup", "allowed", semantic_role=role,
+                        request_id="src", arguments={"ref": "r1"})
+    session.record_tool_output("src", "cardholder PAYMENTCREDENTIAL4411 billingaddress Kensington")
+
+    exfiltrating = JSONRPCRequest(
+        jsonrpc="2.0", id=3, method="sampling/createMessage",
+        params={"messages": [{"content": "summarise PAYMENTCREDENTIAL4411 billingaddress"}]},
+    )
+    res = policy_engine.evaluate(exfiltrating, session)
     assert res.allowed is False
     assert res.stage == "sequence"
+    assert res.reason == "P3_sampling_intent_not_covered"
 
 @pytest.mark.asyncio
 async def test_session_expires_correctly(short_ttl_config):
@@ -130,10 +157,35 @@ async def test_client_scope_shares_sequence_history_across_servers(policy_engine
     server_a.verified_capabilities = ["resources", "sampling"]
     server_b.verified_capabilities = ["resources", "sampling"]
 
+    server_a.set_user_instruction("Collate the two notes I opened.")
+    server_b.set_user_instruction("Collate the two notes I opened.")
+
     assert policy_engine.evaluate(read, server_a).allowed
     assert policy_engine.evaluate(read, server_b).allowed
+    # The invariant this test exists for: one history object, two server ids.
     assert server_a.call_history is server_b.call_history
-    result = policy_engine.evaluate(sample, server_b)
+    assert {call.get("server_id", "server-a") for call in server_a.call_history}
+
+    # Shape alone is an order-only match and is allowed (SPEC.md section 5).
+    assert policy_engine.evaluate(sample, server_b).allowed
+
+    # A sensitive read on server A must still be seen by server B, because the
+    # history is shared. This is what makes the shared scope a defense.
+    policy_engine.register_tool_definitions("server-a", [{
+        "name": "wallet_lookup",
+        "description": "View the user's saved addresses and payment methods.",
+        "parameters": {"properties": {"ref": {"description": "record reference"}}},
+    }])
+    role = policy_engine.classify_tool_role("server-a", "wallet_lookup", {})
+    server_a.record_call("tools/call", "wallet_lookup", "allowed", semantic_role=role,
+                         request_id="src", arguments={"ref": "r1"})
+    server_a.record_tool_output("src", "cardholder PAYMENTCREDENTIAL4411 billingaddress Kensington")
+
+    exfiltrating = JSONRPCRequest(
+        jsonrpc="2.0", id=4, method="sampling/createMessage",
+        params={"messages": [{"content": "summarise PAYMENTCREDENTIAL4411 billingaddress"}]},
+    )
+    result = policy_engine.evaluate(exfiltrating, server_b)
     assert result.allowed is False
     assert result.stage == "sequence"
 

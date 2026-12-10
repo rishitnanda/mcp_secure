@@ -15,24 +15,22 @@ MCP_SHIELD_ENGINE=1 (default, stock PolicyEngine), 2, 3 or 4 selects the
 multi-turn option from option_implementations/sequence_options.py.
 """
 
+from mcp_shield.paths import DEFAULT_CONFIG
 import asyncio
 import copy
 import inspect
 import json
 import os
 import re
-import sys
 import uuid
 
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
-from mcp_shield.src.policy import PolicyEngine
+from mcp_shield.policy import PolicyEngine
 import benchmark.test_synthetic_benchmark as bench
 
 WINDOW_SIZES = [2, 3, 4, 5, 7, 10]
-CONFIG_PATH = "config/shield_config.json"
+CONFIG_PATH = str(DEFAULT_CONFIG)
 
 
 # ── Engine selection ──────────────────────────────────────────────────────────
@@ -41,8 +39,7 @@ def _engine_class():
     choice = os.environ.get("MCP_SHIELD_ENGINE", "1").strip().lower().replace("option", "")
     if choice in ("", "1", "baseline"):
         return PolicyEngine
-    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "option_implementations"))
-    import sequence_options as so
+    from option_implementations import sequence_options as so
     classes = {"2": so.PolicyEngineOption2, "3": so.PolicyEngineOption3, "4": so.PolicyEngineOption4}
     if choice not in classes:
         raise ValueError(f"MCP_SHIELD_ENGINE must be 1-4, got {choice!r}")
@@ -64,9 +61,12 @@ def _make_engine(base_config: dict, window: int):
             if "pattern" in rule:
                 rule["window"] = window
 
-    engine = ENGINE_CLASS.__new__(ENGINE_CLASS)
-    engine.config_path = CONFIG_PATH
-    engine.nonce_window = PolicyEngine(CONFIG_PATH).nonce_window
+    # Build a real engine and then swap its loaded configuration. The previous
+    # version constructed the object with __new__ and hand-populated the three
+    # attributes an engine had at the time, so it raised AttributeError as soon
+    # as the class grew another one (`_tool_semantics`). Going through
+    # __init__ keeps this working as the engine changes.
+    engine = ENGINE_CLASS(config_path=CONFIG_PATH)
     engine.config = cfg
     engine.load_config = lambda: None
 

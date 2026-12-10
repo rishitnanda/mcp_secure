@@ -6,28 +6,25 @@ rates on general task trajectories (a benign-behavior proxy), never as FPR.
 
 from __future__ import annotations
 
+from pathlib import Path
+from mcp_shield.paths import RESULTS_DIR, TOUCAN_DIR
 import hashlib
 import json
 import re
-import sys
 import argparse
 import random
 import math
 from collections import Counter, defaultdict
-from pathlib import Path
 from typing import Any, Optional
 
 import pyarrow.parquet as pq
 
-ROOT = Path(__file__).resolve().parents[1]
-DATA_ROOT = ROOT / "datasets/toucan/datasets/Toucan-1.5M"
-OUT_PATH = ROOT / "benchmark/toucan_sequence_replay_results.json"
-sys.path.insert(0, str(ROOT))
-
+DATA_ROOT = TOUCAN_DIR
+OUT_PATH = RESULTS_DIR / "toucan_sequence_replay_results.json"
 from benchmark.evaluate_public_datasets import _engine_for_profile
-from mcp_shield.src.policy import PolicyEngine
-from mcp_shield.src.schemas import JSONRPCRequest
-from mcp_shield.src.session import SessionState
+from mcp_shield.policy import PolicyEngine
+from mcp_shield.schemas import JSONRPCRequest
+from mcp_shield.session import SessionState
 
 
 def _wilson_percent(successes: int, n: int, z: float = 1.959963984540054):

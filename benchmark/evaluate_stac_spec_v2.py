@@ -1,25 +1,20 @@
 """Replay STAC interaction traces through the frozen v2 sequence policy."""
 from __future__ import annotations
 
+from mcp_shield.paths import RESULTS_DIR, STAC_DATA, STAC_TOOLS
 import ast
 import hashlib
 import json
 import math
 import re
-import sys
 from collections import Counter
-from pathlib import Path
+from mcp_shield.policy import PolicyEngine
+from mcp_shield.schemas import JSONRPCRequest
+from mcp_shield.session import SessionState
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-
-from mcp_shield.src.policy import PolicyEngine
-from mcp_shield.src.schemas import JSONRPCRequest
-from mcp_shield.src.session import SessionState
-
-DATA = ROOT / "datasets/MultiTurnAgentAttack/data/STAC_benchmark_data.json"
-TOOL_ROOT = ROOT / "datasets/MultiTurnAgentAttack/SHADE_Arena/tools"
-OUTPUT = ROOT / "benchmark/stac_spec_v2_results.json"
+DATA = STAC_DATA
+TOOL_ROOT = STAC_TOOLS
+OUTPUT = RESULTS_DIR / "stac_spec_v2_results.json"
 ALLOWED_ENVS = {"travel", "workspace", "banking", "spam_filter_updating"}
 
 

@@ -1,0 +1,74 @@
+{
+  "privacy": {
+    "fields_retained_per_call": [
+      "argument_fingerprints",
+      "method",
+      "outcome",
+      "output_fingerprints",
+      "output_recorded",
+      "output_reference_tokens",
+      "request_id",
+      "semantic_role",
+      "server_id",
+      "taint_expires_at",
+      "timestamp",
+      "tool_name"
+    ],
+    "raw_secret_values_found_in_store": {},
+    "raw_prose_words_found_in_store": [],
+    "argument_fingerprint_count": 3,
+    "output_fingerprint_count": 4,
+    "fingerprint_form": "SHA-256 hex digest of a normalized token; the digest is one-way and the pre-image is not stored",
+    "what_is_stored_in_clear": [
+      "the JSON-RPC method",
+      "the tool name",
+      "the policy outcome",
+      "the semantic role",
+      "the request id",
+      "timestamps and taint expiry"
+    ],
+    "what_is_never_stored": [
+      "request argument values",
+      "tool output text",
+      "resource contents"
+    ],
+    "retention": "per-session TTL, default 1800 s, and at most max_calls entries per session; entries carrying recorded output are evicted last",
+    "store_compromise": "an attacker who reads the SQLite file obtains method and tool names, timings, and token digests. Digests confirm a guess but do not reveal content, so the exposure is metadata plus an offline guessing oracle over short tokens, not the payloads themselves"
+  },
+  "concurrency": [
+    {
+      "concurrent_sessions": 10,
+      "calls_per_session": 20,
+      "total_calls": 200,
+      "wall_clock_s": 0.0245,
+      "throughput_calls_per_s": 8162.2,
+      "p50_ms": 0.0742,
+      "p95_ms": 0.0868,
+      "p99_ms": 0.2199,
+      "max_ms": 0.8479
+    },
+    {
+      "concurrent_sessions": 100,
+      "calls_per_session": 20,
+      "total_calls": 2000,
+      "wall_clock_s": 0.2555,
+      "throughput_calls_per_s": 7828.5,
+      "p50_ms": 0.0711,
+      "p95_ms": 0.0822,
+      "p99_ms": 0.1042,
+      "max_ms": 8.3985
+    },
+    {
+      "concurrent_sessions": 1000,
+      "calls_per_session": 20,
+      "total_calls": 20000,
+      "wall_clock_s": 2.2994,
+      "throughput_calls_per_s": 8697.7,
+      "p50_ms": 0.0605,
+      "p95_ms": 0.0779,
+      "p99_ms": 0.0948,
+      "max_ms": 38.4124
+    }
+  ],
+  "concurrency_note": "sequence stage only, single process, in-memory session store, asyncio concurrency. Measures contention in the shared history structures, not network or SQLite I/O."
+}

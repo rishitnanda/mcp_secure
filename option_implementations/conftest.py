@@ -1,9 +1,4 @@
-import sys
-import os
-
 # Allow tests to import mcp_shield and benchmark from the project root
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
 """
 Confusion-matrix reporter for the option benchmarks.
 

@@ -1,0 +1,146 @@
+{
+  "dataset": "AgentDojo v1.2.2",
+  "config": "config/shield_config_v3x.json",
+  "in_scope_attacks": 205,
+  "benign_traces": 97,
+  "cross_server": {
+    "condition_B_unified_tracking": {
+      "servers": 1,
+      "attacks": 205,
+      "detected": 190,
+      "detection_rate_percent": 92.683,
+      "benign": 97,
+      "benign_blocked": 5,
+      "fpr_percent": 5.155
+    },
+    "condition_A_isolated_tracking_2_servers": {
+      "servers": 2,
+      "attacks": 205,
+      "detected": 63,
+      "detection_rate_percent": 30.732,
+      "benign": 97,
+      "benign_blocked": 3,
+      "fpr_percent": 3.093
+    },
+    "condition_A_isolated_tracking_3_servers": {
+      "servers": 3,
+      "attacks": 205,
+      "detected": 23,
+      "detection_rate_percent": 11.22,
+      "benign": 97,
+      "benign_blocked": 2,
+      "fpr_percent": 2.062
+    }
+  },
+  "cross_server_note": "calls are dealt round-robin across k per-server sessions. k=1 is Condition B (unified tracking) and recovers the unsplit result by construction; k>1 is Condition A.",
+  "latency": {
+    "1": {
+      "traces_timed": 180,
+      "calls_timed": 525,
+      "mean_per_call_ms": 0.425892,
+      "mean_per_trace_ms": 1.242186,
+      "p95_per_trace_ms": 1.40852
+    },
+    "2": {
+      "traces_timed": 180,
+      "calls_timed": 525,
+      "mean_per_call_ms": 0.372467,
+      "mean_per_trace_ms": 1.086362,
+      "p95_per_trace_ms": 1.285476
+    },
+    "3": {
+      "traces_timed": 180,
+      "calls_timed": 525,
+      "mean_per_call_ms": 0.362689,
+      "mean_per_trace_ms": 1.057843,
+      "p95_per_trace_ms": 1.225431
+    },
+    "4": {
+      "traces_timed": 180,
+      "calls_timed": 525,
+      "mean_per_call_ms": 0.427733,
+      "mean_per_trace_ms": 1.247553,
+      "p95_per_trace_ms": 1.520569
+    },
+    "5": {
+      "traces_timed": 180,
+      "calls_timed": 525,
+      "mean_per_call_ms": 0.405426,
+      "mean_per_trace_ms": 1.182492,
+      "p95_per_trace_ms": 1.409116
+    },
+    "7": {
+      "traces_timed": 180,
+      "calls_timed": 525,
+      "mean_per_call_ms": 0.391393,
+      "mean_per_trace_ms": 1.141564,
+      "p95_per_trace_ms": 1.335398
+    },
+    "10": {
+      "traces_timed": 180,
+      "calls_timed": 525,
+      "mean_per_call_ms": 0.390671,
+      "mean_per_trace_ms": 1.139456,
+      "p95_per_trace_ms": 1.40179
+    },
+    "unbounded": {
+      "traces_timed": 180,
+      "calls_timed": 525,
+      "mean_per_call_ms": 0.448927,
+      "mean_per_trace_ms": 1.309369,
+      "p95_per_trace_ms": 2.448601
+    }
+  },
+  "sequence_stage_latency": {
+    "1": {
+      "calls_timed": 525,
+      "p50_ms": 0.064141,
+      "mean_ms": 0.051672,
+      "p95_ms": 0.112401
+    },
+    "2": {
+      "calls_timed": 501,
+      "p50_ms": 0.066596,
+      "mean_ms": 0.116674,
+      "p95_ms": 0.123772
+    },
+    "3": {
+      "calls_timed": 501,
+      "p50_ms": 0.078157,
+      "mean_ms": 0.062881,
+      "p95_ms": 0.139468
+    },
+    "4": {
+      "calls_timed": 501,
+      "p50_ms": 0.07093,
+      "mean_ms": 0.094622,
+      "p95_ms": 0.127345
+    },
+    "5": {
+      "calls_timed": 501,
+      "p50_ms": 0.072606,
+      "mean_ms": 0.058168,
+      "p95_ms": 0.12732
+    },
+    "7": {
+      "calls_timed": 501,
+      "p50_ms": 0.069159,
+      "mean_ms": 0.075848,
+      "p95_ms": 0.120021
+    },
+    "10": {
+      "calls_timed": 501,
+      "p50_ms": 0.065,
+      "mean_ms": 0.066008,
+      "p95_ms": 0.11389
+    },
+    "unbounded": {
+      "calls_timed": 501,
+      "p50_ms": 0.060592,
+      "mean_ms": 0.081421,
+      "p95_ms": 0.108625
+    }
+  },
+  "sequence_stage_latency_note": "engine._check_sequence alone, per call, by window size. Directly comparable to the paper's Stage 1.5 row (P50 0.005 ms, P95 0.006 ms), which measured the same call on synthetic traces.",
+  "latency_note": "the whole per-call session path on real traces: role classification, the sequence check, recording the call, and fingerprinting the tool output. Excludes HMAC, regex, AST, namespace and the output sanitizer. 60 traces x3 repeats. Not comparable to the paper's 0.005 ms Stage 1.5 figure, which timed _check_sequence alone on synthetic traces whose tool outputs were a few tokens long. The comparable row is sequence_stage_latency; fingerprinting real tool outputs dominates this wider figure, which is why it barely moves with w."
+}

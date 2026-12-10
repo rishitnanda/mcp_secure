@@ -7,28 +7,25 @@ success or mitigation.
 
 from __future__ import annotations
 
+from pathlib import Path
+from mcp_shield.paths import ROOT, RESULTS_DIR, STAC_DATA, CROSSMCP_DIR, CROSSMCP_SCENARIOS
 import json
 import os
-import sys
 import csv
 import ast
 import copy
 import math
 from collections import Counter
-from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+from mcp_shield.policy import PolicyEngine
+from mcp_shield.schemas import JSONRPCRequest
+from mcp_shield.session import SessionState
 
-from mcp_shield.src.policy import PolicyEngine
-from mcp_shield.src.schemas import JSONRPCRequest
-from mcp_shield.src.session import SessionState
-
-STAC_PATH = ROOT / "datasets/MultiTurnAgentAttack/data/STAC_benchmark_data.json"
-OUT_PATH = ROOT / "benchmark/public_dataset_replay_results.json"
-CSV_PATH = ROOT / "benchmark/public_sequence_case_results.csv"
-CROSSMCP_PATH = ROOT / "datasets/CrossMCP-Bench/data/scenarios.jsonl"
+STAC_PATH = STAC_DATA
+OUT_PATH = RESULTS_DIR / "public_dataset_replay_results.json"
+CSV_PATH = RESULTS_DIR / "public_sequence_case_results.csv"
+CROSSMCP_PATH = CROSSMCP_SCENARIOS
 
 # Explicit MCP call mappings for three hand-written MCP-STAC scenarios.
 # The mappings follow each scenario's stated goal and tool-chain hints.
@@ -422,7 +419,7 @@ def _crossmcp(engine: PolicyEngine) -> dict[str, Any]:
         "whitebox": "scenarios_whitebox.py",
         "llm_adversarial": "scenarios_llm_adversarial.py",
     }
-    module_dir = ROOT / "datasets/CrossMCP-Bench/benchmark"
+    module_dir = CROSSMCP_DIR / "benchmark"
     for group, filename in modules.items():
         groups[group] = _extract_scenario_module(module_dir / filename)
 

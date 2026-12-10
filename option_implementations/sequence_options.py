@@ -35,8 +35,8 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote, urlparse
 
-from mcp_shield.src.policy import PolicyEngine
-from mcp_shield.src.schemas import JSONRPCRequest, PolicyResult
+from mcp_shield.policy import PolicyEngine
+from mcp_shield.schemas import JSONRPCRequest, PolicyResult
 
 _UNKNOWN = object()  # marker: params not available (history rebuilt from DB)
 

@@ -1,0 +1,15 @@
+{
+  "tp": 150,
+  "n_pairs": 150,
+  "fp_nat": 809,
+  "n_nat": 54720,
+  "fp_paired": 0,
+  "fp": 809,
+  "benign": 54870,
+  "ci": [
+    1.3806668192331621,
+    1.5830166788288629
+  ],
+  "note": "Unbounded-window measurement over the 54,720-trajectory draw (modulus 25, seed 20261201). This is the figure quoted in the paper. benchmark/toucan_window_sweep_v3.json still holds the earlier 537-trajectory draw and needs a full re-run of window_sweep_toucan_v3.py (~35 min) to match.",
+  "config": "config/shield_config_v3x.json"
+}

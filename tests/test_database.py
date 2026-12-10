@@ -2,7 +2,7 @@ import os
 import pytest
 import tempfile
 import asyncio
-from mcp_shield.src.database import DatabaseManager
+from mcp_shield.database import DatabaseManager
 
 @pytest.fixture
 def temp_db_path():

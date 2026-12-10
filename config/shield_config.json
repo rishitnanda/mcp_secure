@@ -134,6 +134,7 @@
   },
   "sequence_policy": {
     "spec_version": "1.0",
+    "spec_file": "sequence_spec_v3x.json",
     "active_profile": "strict",
     "missing_output_mode": "fail_open",
     "default": [

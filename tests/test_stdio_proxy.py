@@ -50,7 +50,7 @@ for line in sys.stdin:
 def proxy_process():
     # Spawn stdio proxy process wrapping the target mock server script
     proc = subprocess.Popen(
-        [sys.executable, "-m", "mcp_shield.src.stdio_proxy", "--", sys.executable, "-c", MOCK_SERVER_CODE, "filesystem"],
+        [sys.executable, "-m", "mcp_shield.stdio_proxy", "--", sys.executable, "-c", MOCK_SERVER_CODE, "filesystem"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mcp-shield"
+version = "3.0.0"
+description = "A dual-layer security proxy for the Model Context Protocol, with its sequence-stage evaluation artifact."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.100.0",
+    "uvicorn>=0.22.0",
+    "aiosqlite>=0.19.0",
+    "pydantic>=2.0",
+    "cryptography>=41.0.0",
+    "httpx>=0.24.0",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=7.3.0",
+    "pytest-asyncio>=0.21.0",
+]
+# Everything the published evaluation needs on top of `test`.
+eval = [
+    "agentdojo==0.1.35",
+    "pyarrow>=15.0",
+]
+
+[project.scripts]
+mcp-shield-proxy = "mcp_shield.stdio_proxy:main"
+
+[project.urls]
+Source = "https://github.com/rishitnanda/mcp_secure"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+mcp_shield = ["dashboard/*"]
+
+[tool.pytest.ini_options]
+# rootdir is the repository root, so `benchmark.*` and `option_implementations.*`
+# import without any sys.path manipulation.
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+filterwarnings = ["ignore::DeprecationWarning"]

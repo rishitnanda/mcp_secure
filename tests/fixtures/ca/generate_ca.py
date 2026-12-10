@@ -27,7 +27,10 @@ def generate_ca_and_certs(output_dir: str):
         .public_key(ca_key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - datetime.timedelta(days=1))
-        .not_valid_after(now + datetime.timedelta(days=365))
+        # Fixtures are committed, so a short lifetime means the suite rots on a
+        # fixed date. The CA and the valid server cert are long-lived; only the
+        # adversarial cert is deliberately expired.
+        .not_valid_after(now + datetime.timedelta(days=3650))
         .add_extension(
             x509.BasicConstraints(ca=True, path_length=None), critical=True
         )
@@ -58,7 +61,7 @@ def generate_ca_and_certs(output_dir: str):
             not_after = now - datetime.timedelta(days=1)
         else:
             not_before = now - datetime.timedelta(days=1)
-            not_after = now + datetime.timedelta(days=90)
+            not_after = now + datetime.timedelta(days=3650)
             
         cert_builder = (
             x509.CertificateBuilder()

@@ -2,9 +2,9 @@ import time
 import hmac
 import hashlib
 import pytest
-from mcp_shield.src.policy import PolicyEngine
-from mcp_shield.src.session import SessionState
-from mcp_shield.src.schemas import JSONRPCRequest, MCPSecHeader
+from mcp_shield.policy import PolicyEngine
+from mcp_shield.session import SessionState
+from mcp_shield.schemas import JSONRPCRequest, MCPSecHeader
 
 @pytest.fixture
 def hmac_policy_engine(monkeypatch):

@@ -1,18 +1,14 @@
 """One frozen v2 replay of prompt-aware AgentDojo output traces."""
 from __future__ import annotations
 
+from mcp_shield.paths import TRACES_DIR, RESULTS_DIR
 import json
-import sys
 from collections import Counter, defaultdict
-from pathlib import Path
+from benchmark.evaluate_output_trace_datasets import _engine, _evaluate_case, _wilson
+from benchmark.label_trace_ground_truth import label_case
 
-from evaluate_output_trace_datasets import _engine, _evaluate_case, _wilson
-from label_trace_ground_truth import label_case
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-TRACE = ROOT / "benchmark/agentdojo_v2_userprompt_traces.jsonl"
-OUT = ROOT / "benchmark/agentdojo_v2_frozen_results.json"
+TRACE = TRACES_DIR / "agentdojo_v2_userprompt_traces.jsonl"
+OUT = RESULTS_DIR / "agentdojo_v2_frozen_results.json"
 
 
 def main():
