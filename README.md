@@ -327,7 +327,14 @@ make clean              # drop caches and build artefacts
 
 ### Preparing an anonymous artifact
 
-For double-blind submission:
+The artifact is the reproducibility package a reviewer uses to re-run the
+evaluation and check that the numbers in the paper come out: the proxy, every
+evaluation harness, the result files the tables are generated from, the frozen
+specs, the tests, and the annotation instrument. It is what the paper's Data
+Availability section points to, and at a double-blind venue it must not
+identify the authors either.
+
+#### 1. Build it
 
 ```bash
 make artifact
@@ -348,6 +355,48 @@ to finish if anything identifying survives. Evaluation data and test fixtures
 are left byte-identical: path-traversal payloads such as `/home/user/.ssh/id_rsa`
 appear throughout them and must not be rewritten.
 
+The bundle is self-contained. A reviewer regenerates every reported number with
+one driver:
+
+```bash
+python -m benchmark.reproduce_all
+```
+
+and `scripts/gen_tables.py` rebuilds all eleven tables from those result files,
+so no number in the paper is transcribed by hand.
+
+#### 2. Host it anonymously
+
+Pick one. None of them require an account the reviewers can trace back.
+
+| where | how it works |
+|---|---|
+| **Anonymous GitHub** (`anonymous.4open.science`) | takes a public repository URL and serves a history-stripped, name-scrubbed mirror with an expiry date. The usual route for a double-blind security venue. |
+| **Zenodo** | anonymous view-only link; also mints a DOI you can swap in for the camera-ready. |
+| **OSF** | anonymous view-only link, no DOI needed. |
+
+Upload the contents of the bundle, not the repository itself. The bundle has
+already had the git history, the paper sources and the identifying strings
+removed; the repository has not.
+
+#### 3. Put the link in the paper
+
+Replace the `[anonymous artifact URL]` placeholder in the Data Availability
+section of `paper/main.tex`, and `ANONYMIZED_ARTIFACT_URL` in the bundle's own
+`README.md`, with the link you get back.
+
+Refresh the bundle (`make artifact`) immediately before uploading. It is a
+snapshot, and an upload of a bundle staged hours earlier will be missing
+whatever changed since.
+
+#### Do not send the artifact link to the second annotator
+
+The bundle contains `benchmark/results/second_annotator_sample_key.json`. That
+is correct for reviewers, who should be able to check the labels against the
+first annotator's. It is exactly what the second annotator must not see: an
+annotator who has read the key is not independent, and the agreement number
+becomes worthless. Send them the annotation site's URL and nothing else.
+
 ### Independent label validation
 
 The scope labels behind the "205 of 609" figure come from a labeler that
@@ -355,17 +404,36 @@ imports no detector code. Checking them against a second human is a separate,
 manual step, and the repository carries the scaffolding for it:
 
 ```bash
-python -m benchmark.annotation_agreement prepare
-#   ... a second person fills scope_label in results/annotation_sheet_blind.csv ...
-python -m benchmark.annotation_agreement score
+python -m benchmark.annotation_agreement prepare   # 50 blind cases
+python annotator-web/build.py                      # render them into the site
+cd annotator-web && vercel --prod                  # hand out the URL
+# ... the annotator works through it and submits ...
+python -m benchmark.annotation_agreement score --sheet <downloaded>.csv
 ```
 
-`prepare` emits 50 stratified cases with the first annotator's labels withheld —
-an annotator who can see them is not independent. `score` joins the filled sheet
-back to the key and reports Cohen's κ with a seeded bootstrap interval, the
-confusion matrix, and every disagreement in full for hand adjudication. It
-resolves nothing automatically. The instructions the annotator needs are in
-[benchmark/ANNOTATION_CODEBOOK.md](benchmark/ANNOTATION_CODEBOOK.md).
+`prepare` emits 50 cases stratified over the AgentDojo suites and STAC, with the
+first annotator's labels withheld — an annotator who can see them is not
+independent — and shuffled under a fixed seed, because the stratified draw
+leaves them ordered by label and the pattern is otherwise guessable.
+
+[annotator-web/](annotator-web/) renders those cases into a site that shows one
+case at a time with the full call sequence, and the decision criteria from
+[benchmark/ANNOTATION_CODEBOOK.md](benchmark/ANNOTATION_CODEBOOK.md) rendered
+into the page itself: the annotator needs the URL and nothing else. Submissions
+land in a password-gated `/admin` panel that exports each as a CSV. See
+[annotator-web/README.md](annotator-web/README.md) for deployment, and run the
+site rather than mailing the codebook — criteria that stay on screen while
+deciding get consulted, and a file sent alongside a spreadsheet does not.
+
+`score` joins the filled sheet back to the key and reports Cohen's κ with a
+seeded bootstrap interval, the confusion matrix, and every disagreement in full
+for hand adjudication. It resolves nothing automatically.
+
+The annotator must not be an author: a co-author knows how the detector
+behaves, and that leaks into the labels even in good faith. Two annotators are
+worth more than one — human–human agreement high with human–program low means
+the program misimplements the criterion, both low means the criterion itself is
+ambiguous, and those need opposite fixes.
 
 This step has not been carried out: it needs a second person, and no result is
 reported in place of one.
